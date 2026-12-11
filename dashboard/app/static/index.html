@@ -1763,10 +1763,15 @@ function renderDockwatch() {
   krow(box, 'Last check', last ? `${whenShort(last.t)} · scanned ${last.scanned}, updated ${last.updated}, failed ${last.failed}${last.manual ? ' · Check now' : ''}` : 'none yet since the logs start', last && last.failed ? 'bad' : null);
   krow(box, 'Next check', d.nextRun ? `${whenShort(d.nextRun)} (every ${nf(d.interval / 3600)} h)` : 'unknown');
   renderCheckNow(box, d);
+  const av = d.available || [];   // monitor-only containers: update by hand (Dockge "Update")
+  if (av.length) { box.append(h('div', {class: 'sect', text: `Update waiting · monitor-only (${av.length})`}));
+    av.forEach(u => krow(box, u.container, `${u.image.replace(/^docker\.io\//, '')} · new image found ${whenShort(u.t)} · update in Dockge`, 'warn')); }
   const ups = (d.updates || []).slice().reverse();
   box.append(h('div', {class: 'sect', text: `Images replaced · last 90 days (${ups.length}${ups.length >= 20 ? '+' : ''})`}));
   if (!ups.length) krow(box, '—', 'no updates');
   ups.slice(0, 6).forEach(u => krow(box, whenShort(u.t), u.error ? u.error : u.image.replace(/^docker\.io\//, ''), u.error ? 'bad' : null));
+  const mo = (d.images || []).filter(i => i.monitorOnly).map(i => i.container);
+  if (mo.length) box.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: `Monitor-only (checked, never updated automatically): ${mo.join(', ')}`}));
   const imgs = d.images || [];
   if (imgs.length) { box.append(h('div', {class: 'sect', text: 'Running images'}));
     const t = h('table'); t.append(h('thead', null, h('tr', null, h('th', {text: 'Container'}), h('th', {'data-num': '', text: 'Image built'}), h('th', {'data-num': '', text: 'Recreated'}))));

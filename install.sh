@@ -7,6 +7,7 @@
 #   ./install.sh --reboot-button also its Reboot button (shown only when a reboot is required)
 #   ./install.sh --alerts        push alerts via ntfy every minute (see extras/ntfy/README.md)
 #   ./install.sh --restore-test  monthly restore drill of the latest backup (needs --backup set up)
+#   ./install.sh --heartbeat     dead-man's switch: ping healthchecks.io every 2 min (alerts when the VPS goes quiet)
 # Existing config (.env, services.json, /etc/vpsdash*) is never overwritten. The host firewall
 # (host/etc/nftables-hostfw.nft) is NOT installed: see the README, it can lock you out.
 set -euo pipefail
@@ -14,7 +15,7 @@ cd "$(dirname "$0")"
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 
 STACK=${STACK_DIR:-/opt/stacks/vps-dashboard}
-NETAUDIT=0; BACKUP=0; UPDATEBTN=0; REBOOTBTN=0; ALERTS=0; RESTORETEST=0
+NETAUDIT=0; BACKUP=0; UPDATEBTN=0; REBOOTBTN=0; ALERTS=0; RESTORETEST=0; HEARTBEAT=0
 for a in "$@"; do
   case $a in
     --netaudit) NETAUDIT=1 ;;
@@ -23,6 +24,7 @@ for a in "$@"; do
     --reboot-button) REBOOTBTN=1 ;;
     --alerts) ALERTS=1 ;;
     --restore-test) RESTORETEST=1 ;;
+    --heartbeat) HEARTBEAT=1 ;;
     *) echo "unknown option $a"; exit 1 ;;
   esac
 done
@@ -94,6 +96,13 @@ if [ $RESTORETEST = 1 ]; then
   install -m 755 host/sbin/vpsdash-restore-test /usr/local/sbin/
   install -m 644 host/systemd/vpsdash-restore-test.{service,timer} /etc/systemd/system/
   UNITS="$UNITS vpsdash-restore-test.timer"
+fi
+if [ $HEARTBEAT = 1 ]; then
+  install -m 755 host/sbin/vpsdash-heartbeat /usr/local/sbin/
+  install -m 644 host/systemd/vpsdash-heartbeat.{service,timer} /etc/systemd/system/
+  mkdir -p /etc/vpsdash-heartbeat; chmod 700 /etc/vpsdash-heartbeat
+  [ -e /etc/vpsdash-heartbeat/env ] || { install -m 600 host/etc/heartbeat.env.example /etc/vpsdash-heartbeat/env; echo "created /etc/vpsdash-heartbeat/env: add your healthchecks.io ping URL"; }
+  UNITS="$UNITS vpsdash-heartbeat.timer"
 fi
 
 systemctl daemon-reload

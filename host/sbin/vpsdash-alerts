@@ -146,6 +146,9 @@ def checks(live):
             add("pq:stale", "Post-quantum check not running", f"Last ran {ago(now - pq['checkedAt'])} ago.", need=1)
     elif pq.get("checkedAt") or pq.get("error"):
         add("pq:error", "Post-quantum check failed", str(pq.get("error")), need=1)
+    for u in (hs.get("dockwatch") or {}).get("available") or []:
+        add(f"dwavail:{u['container']}:{u['id']}", f"Update available: {u['container']}", f"Dockwatch found a new {u['image']} image. "
+            "This container is monitor-only: update it in Dockge when you can watch it.", need=1, prio=2, resolvable=False)
     gh = ((hs.get("repoSync") or {}).get("github") or {})
     if gh.get("newer"):
         n = len(gh["newer"])

@@ -18,7 +18,8 @@ HOME_IP = ENV("HOME_IP", "")   # your home public IP, labelled "home" (optional)
 TAILNET = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
 UNITS = ["hostfw.service", "crowdsec.service", "crowdsec-firewall-bouncer.service", "tailscaled.service",
          "docker.service", "ssh.service", "vpsdash-backup.timer", "apt-daily-upgrade.timer",
-         "vpsdash-alerts.timer", "vpsdash-upgrade.path", "vpsdash-reboot.path", "vpsdash-restore-test.timer"]
+         "vpsdash-alerts.timer", "vpsdash-upgrade.path", "vpsdash-reboot.path", "vpsdash-restore-test.timer",
+         "vpsdash-heartbeat.timer"]
 UNITS = ENV("UNITS", " ".join(UNITS)).split()
 # optional parts (install.sh flags): only watch the vpsdash units that are installed
 UNITS = [u for u in UNITS if not u.startswith("vpsdash-") or os.path.exists("/etc/systemd/system/" + u)]
@@ -94,7 +95,9 @@ def collect_maintenance():
     try:
         with open("/var/log/unattended-upgrades/unattended-upgrades.log", errors="replace") as f:
             lines = f.readlines()[-4000:]
-        pending = None
+        # apt-daily's download-only check also logs "Starting ..." but never a result, so a run only
+        # counts once it logs one; an unfinished one counts as running only while apt-daily-upgrade is.
+        pending, start = None, None
         for l in lines:
             m = re.match(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ (\w+) (.*)$", l.rstrip())
             if not m:
@@ -102,17 +105,19 @@ def collect_maintenance():
             t, lvl, msg = m.groups()
             when = dt.datetime.strptime(t, "%Y-%m-%d %H:%M:%S").astimezone().isoformat()
             if msg.startswith("Starting unattended upgrades script"):
-                uu["lastRun"], uu["lastResult"], pending = when, "running or interrupted", None
+                start, pending = when, None
             elif msg.startswith("Packages that will be upgraded:"):
                 pending = (when, msg.split(":", 1)[1].split())
             elif msg.startswith("All upgrades installed"):
-                uu["lastResult"] = "installed"
+                uu["lastRun"], uu["lastResult"] = start or when, "installed"
                 if pending:
                     uu["lastInstall"], uu["lastInstallPkgs"] = pending
             elif msg.startswith("No packages found"):
-                uu["lastResult"] = "nothing to install"
+                uu["lastRun"], uu["lastResult"] = start or when, "nothing to install"
             elif lvl in ("ERROR", "CRITICAL"):
-                uu["lastResult"] = "error: " + msg[:160]
+                uu["lastRun"], uu["lastResult"] = start or when, "error: " + msg[:160]
+        if start and start != uu["lastRun"] and run(["systemctl", "is-active", "--quiet", "apt-daily-upgrade.service"])[0] == 0:
+            uu["lastRun"], uu["lastResult"] = start, "running"
     except OSError:
         pass
     out["unattended"] = uu
@@ -415,8 +420,27 @@ def collect_dockwatch(old=None):
             images.append({"container": c["Name"].lstrip("/"), "image": c.get("Config", {}).get("Image"),
                            "imageId": c["Image"].split(":")[-1][:12], "imageCreated": i.get("Created"),
                            "containerCreated": c.get("Created"),
-                           "watched": labels.get("com.centurylinklabs.watchtower.enable", labels.get("dockwatch.enable", "true")) != "false"})
+                           "watched": labels.get("com.centurylinklabs.dockwatch.enable", "true").lower() != "false",
+                           "monitorOnly": labels.get("com.centurylinklabs.dockwatch.monitor-only", "").lower() == "true"})
     out["images"] = sorted(images, key=lambda x: x["container"])
+    # monitor-only containers: Dockwatch logs "Found new" but leaves them alone. Those are updates
+    # waiting for a hand-made update (Dockge "Update" / compose pull + up), not replacements.
+    mo = {i["image"]: i for i in images if i["monitorOnly"]}
+    norm = lambda n: re.sub(r"^(docker\.io/)?(library/)?", "", n or "")
+    mo = {norm(k): v for k, v in mo.items()}
+    waiting = {}
+    for u in out["updates"]:
+        i = mo.get(norm(u.get("image")))
+        if i and (u.get("t") or "")[:19] <= (i.get("containerCreated") or "")[:19]:
+            continue
+        if i and u.get("id") and u["id"][:12] != i["imageId"]:
+            waiting[i["container"]] = {"container": i["container"], "image": i["image"], "id": u["id"], "t": u["t"]}
+        elif i:
+            waiting.pop(i["container"], None)
+    out["available"] = sorted(waiting.values(), key=lambda x: x["container"])
+    # finds logged before the container was (re)created as monitor-only were real replacements: keep those
+    since = lambda u, i: (u.get("t") or "")[:19] > (i.get("containerCreated") or "")[:19]
+    out["updates"] = [u for u in out["updates"] if not (mo.get(norm(u.get("image"))) and since(u, mo[norm(u.get("image"))]))]
     out["ok"] = True
     out["collectedAt"] = ts_iso(time.time())
     return out
@@ -1215,7 +1239,7 @@ def main():
     now = time.time()
     st = {"generatedAt": now}
     m_old = old.get("maintenance") or {}
-    if m_old.get("ok") and m_old.get("_key") == apt_key() and now - old.get("_maintAt", 0) < 600:
+    if m_old.get("ok") and m_old.get("_key") == apt_key() and now - old.get("_maintAt", 0) < 600 and "--maintenance" not in sys.argv:
         st["maintenance"], st["_maintAt"] = m_old, old["_maintAt"]
     else:
         st["maintenance"] = {**safe(collect_maintenance), "_key": apt_key()}

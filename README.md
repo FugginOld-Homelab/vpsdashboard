@@ -45,7 +45,7 @@ Admin UIs bind to `127.0.0.1` and are published on the tailnet with `tailscale s
 ```bash
 apt install python3 nftables python3-maxminddb      # do NOT enable nftables.service
 git clone https://github.com/FugginOld/vpsdashboard && cd vpsdashboard
-./install.sh                    # options: --netaudit --backup --update-button --reboot-button --alerts --restore-test
+./install.sh                    # options: --netaudit --backup --update-button --reboot-button --alerts --restore-test --heartbeat
 ```
 
 `install.sh` copies the stack to `/opt/stacks/vps-dashboard` (override with `STACK_DIR=`). It
@@ -109,6 +109,15 @@ outside the tailnet alert immediately at top priority. Set it up with `extras/nt
 (private ntfy server reachable only over the tailnet), then put the token in
 `/etc/vpsdash-alerts/env` and run the `--test` command shown there.
 
+### Heartbeat: alerts when the whole VPS goes down (optional)
+
+Push alerts run on the VPS, so they can't tell you the VPS itself is down. `--heartbeat` pings an
+outside monitor every 2 minutes ([healthchecks.io](https://healthchecks.io), free tier, or a
+self-hosted Healthchecks elsewhere); when the pings stop, it notifies you (email, Telegram, Signal,
+ntfy.sh, ...). It sends `/fail` instead when the dashboard doesn't answer. Create a check with period
+2 min and grace 5 min, put its ping URL in `/etc/vpsdash-heartbeat/env` as `HC_URL`, then
+`systemctl start vpsdash-heartbeat` and watch the check turn green.
+
 ### Container health
 
 The collector inspects every container each minute. The services table shows each one's state,
@@ -125,6 +134,11 @@ Give Dockwatch `--http-api-update --http-api-periodic-polls` (without the second
 turns the schedule off), a token in `DOCKWATCH_HTTP_API_TOKEN`, and publish its port 8080 on
 `127.0.0.1:8097`. Put the same token in the dashboard's `.env` as `DOCKWATCH_API_TOKEN`. A scan
 updates anything stale, exactly like the scheduled run.
+
+Containers labelled `com.centurylinklabs.dockwatch.monitor-only: "true"` are checked but never
+updated by Dockwatch. A newer image for one shows as **Update waiting** on the card (and one
+low-priority push), until you update that stack by hand, for example with Dockge's Update button.
+Worth doing for the reverse proxy, which every public site depends on.
 
 ### Restore test (optional)
 
