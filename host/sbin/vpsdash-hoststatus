@@ -1071,7 +1071,8 @@ def collect_repo_sync(old):
     out = {"repo": sync["repo"], "commit": sync["commit"][:7], "syncedAt": sync.get("syncedAt"),
            "pending": sync.get("pending") or [], "localChanged": changed}
     gh = old.get("github") if old.get("commit") == out["commit"] else None
-    if gh and time.time() - gh.get("checkedAt", 0) < RS_GH_EVERY and not gh.get("error"):
+    # --repo-sync (Check GitHub now) always asks GitHub; otherwise its answer is reused for RS_GH_EVERY
+    if gh and time.time() - gh.get("checkedAt", 0) < RS_GH_EVERY and not gh.get("error") and "--repo-sync" not in sys.argv:
         out["github"] = gh
     else:
         try:
