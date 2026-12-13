@@ -12,7 +12,7 @@ import json, os, re, socket, subprocess, time, urllib.request
 REQ = "/var/lib/vpsdash-actions/reboot.request"
 OUT = "/var/lib/vpsdash-hoststatus/reboot.json"
 BUSY = ["vpsdash-upgrade.service", "apt-daily-upgrade.service", "apt-daily.service", "unattended-upgrades-shutdown.service",
-        "vpsdash-backup.service"]
+        "vpsdash-backup.service", "vpsdash-dashupdate.service"]
 
 
 def write(doc):

@@ -480,6 +480,7 @@ def fetch_host():
         out["netaudit"] = {"ok": False, "error": f"Tailnet audit unreadable: {type(e).__name__}"}
     out["upgrade"] = upgrade_status()
     out["reboot"] = reboot_status()
+    out["dashUpdate"] = dashupdate_status()
     out["dockwatchRun"] = {**_dw_run, "available": bool(DOCKWATCH_TOKEN)}
     if age >= 300:
         out["error"] = f"Host status is {int(age // 60)} min old: check vpsdash-hoststatus.timer"
@@ -601,6 +602,48 @@ def request_reboot(by):
         return 409, {"ok": False, "error": "A reboot is already queued"}
     with os.fdopen(fd, "w") as f:
         json.dump({"at": time.time(), "by": by}, f)
+    hoststatus.at = 0
+    return 202, {"ok": True}
+
+
+# ---------------- Dashboard code buttons: a request file for the root vpsdash-dashupdate.path unit ----------------
+DASHUPDATE_REQ = os.path.join(ACTIONS_DIR, "dashupdate.request")
+DASHUPDATE_MODES = ("check", "update", "keep-local", "clear")
+
+
+def dashupdate_status():
+    try:
+        with open(os.path.join(os.path.dirname(HOST_STATUS), "dashupdate.json")) as f:
+            st = json.load(f)
+    except FileNotFoundError:
+        st = {"state": "never"}
+    except Exception as e:
+        st = {"state": "error", "message": f"status unreadable: {type(e).__name__}"}
+    st["queued"] = os.path.exists(DASHUPDATE_REQ)
+    st["available"] = os.path.isdir(ACTIONS_DIR) and os.access(ACTIONS_DIR, os.W_OK)
+    return st
+
+
+def request_dashupdate(by, payload):
+    """mode: check | update | keep-local | clear (+ item). The root job accepts only these and re-checks everything."""
+    mode, item = payload.get("mode"), payload.get("item")
+    if mode not in DASHUPDATE_MODES or (mode == "clear" and not (isinstance(item, str) and 0 < len(item) <= 300)):
+        return 400, {"ok": False, "error": "bad request"}
+    st = dashupdate_status()
+    if not st["available"]:
+        return 503, {"ok": False, "error": "Not set up (actions directory missing)"}
+    if st["queued"] or st.get("state") == "running":
+        return 409, {"ok": False, "error": "A dashboard update or check is already queued or running"}
+    if mode in ("update", "keep-local"):
+        up = upgrade_status()
+        if up["queued"] or up.get("state") == "running":
+            return 409, {"ok": False, "error": "An apt update is queued or running: try again after it finishes"}
+    try:
+        fd = os.open(DASHUPDATE_REQ, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        return 409, {"ok": False, "error": "Already queued"}
+    with os.fdopen(fd, "w") as f:
+        json.dump({"at": time.time(), "by": by, "mode": mode, **({"item": item} if mode == "clear" else {})}, f)
     hoststatus.at = 0
     return 202, {"ok": True}
 
@@ -988,7 +1031,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = self.path.split("?", 1)[0]
         actions = {"/api/update": ("upgrade", request_upgrade), "/api/reboot": ("reboot", request_reboot),
-                   "/api/dockwatch": ("dockwatch", request_dockwatch)}
+                   "/api/dockwatch": ("dockwatch", request_dockwatch),
+                   "/api/dashupdate": ("dashupdate", lambda by: request_dashupdate(by, payload))}
         if path not in actions:
             return self._send(404, b"not found", "text/plain")
         action, handler = actions[path]
@@ -1001,6 +1045,12 @@ class Handler(BaseHTTPRequestHandler):
                 or (origin and urllib.parse.urlsplit(origin).netloc.lower() != host.lower()):
             return self._send(403, b'{"ok": false, "error": "forbidden"}', "application/json")
         by = self.headers.get("Tailscale-User-Login") or self.headers.get("Tailscale-User-Name") or None
+        try:   # small JSON body (only the Dashboard code buttons send one)
+            n = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(n)) if 0 < n <= 4096 else {}
+            payload = payload if isinstance(payload, dict) else {}
+        except (ValueError, OSError):
+            payload = {}
         code, body = handler(by)
         self._send(code, json.dumps(body).encode(), "application/json")
 

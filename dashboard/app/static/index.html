@@ -301,6 +301,7 @@ a.repo { font-size: 12px; font-weight: 400; color: var(--ink-2); margin-left: 4p
 .upd { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 4px; }
 .upd button { font-weight: 650; }
 .upd button:disabled { cursor: default; opacity: .6; }
+button.small { font-size: 12px; padding: 2px 8px; font-weight: 500; flex: none; }
 </style>
 </head>
 <body>
@@ -1693,17 +1694,66 @@ function renderRepoSync(box) {
     krow(box, 'Newer in repo', gh.found === false ? `${newer.length}+ commits (sync commit not among the latest)` : `${newer.length} commit${newer.length > 1 ? 's' : ''} not on this server yet`, 'warn');
     const d = h('details', null, h('summary', {text: 'Commits to bring in'}));
     newer.forEach(c => d.append(h('div', {class: 'row'}, h('a', {class: 'mono', href: c.url, target: '_blank', rel: 'noopener', text: c.sha}), h('span', {style: 'text-align:right', text: `${c.message} · ${whenShort(c.date)}`}))));
+    d.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: HS().dashUpdate?.available ? 'Update dashboard runs vpsdash-dashboard-update: a 3-way merge that keeps your local edits.' : 'To install them: vpsdash-dashboard-update over SSH (keeps local edits), or run install.sh again.'}));
     box.append(d);
   } else krow(box, 'Newer in repo', `nothing · checked ${ago(gh.checkedAt)}${gh.error ? ' (last check failed: ' + gh.error + ')' : ''}`, gh.error ? 'warn' : 'good');
+  renderDashUpdate(box, newer.length);
   const loc = r.localChanged || [], pend = r.pending || [];
   if (loc.length || pend.length) {
     krow(box, 'Not in repo yet', [pend.length ? `${pend.length} feature${pend.length > 1 ? 's' : ''}` : null, loc.length ? `${loc.length} file${loc.length > 1 ? 's' : ''} changed since the sync` : null].filter(Boolean).join(' · '));
     const d = h('details', null, h('summary', {text: 'Local work to copy to the repo'}));
-    pend.forEach(p => d.append(h('div', {class: 'row'}, h('span', {text: p}), h('span', {class: 'muted', text: 'feature'}))));
+    pend.forEach(p => { const b = h('button', {type: 'button', class: 'small', text: 'In repo now', title: 'Take this off the list: it has been ported to the repo'});
+      b.onclick = () => dashAction('clear', p, `Take "${p}" off the "Not in repo yet" list?\n\nDo this once the feature is in the GitHub repo.`, b);
+      d.append(h('div', {class: 'row'}, h('span', {text: p}), HS().dashUpdate?.available ? b : h('span', {class: 'muted', text: 'feature'}))); });
     loc.forEach(p => d.append(h('div', {class: 'row'}, h('span', {class: 'mono', text: p.replace(/^\/(opt\/stacks\/vps-dashboard|usr\/local\/sbin|etc\/systemd\/system)\//, '')}), h('span', {class: 'muted', text: 'changed'}))));
-    d.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'After porting either way: vpsdash-dashboard-synced <commit>'}));
+    d.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'A feature ported to the repo: press "In repo now" (or answer y when the updater asks).'}));
     box.append(d);
   } else krow(box, 'Not in repo yet', 'nothing', 'good');
+}
+
+// Dashboard code buttons: POST api/dashupdate {mode} drops a request file for the root unit vpsdash-dashupdate.path,
+// which runs vpsdash-dashboard-update (update / keep-local), vpsdash-hoststatus --repo-sync (check) or clears one pending entry.
+let duPending = 0;
+async function dashAction(mode, item, question, btn) {
+  if (question && !confirm(question)) return;
+  if (btn) btn.disabled = true;
+  try { const r = await fetch('api/dashupdate', {method: 'POST', headers: {'X-Dashboard-Action': 'dashupdate', 'Content-Type': 'application/json'}, cache: 'no-store', body: JSON.stringify({mode, item})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { alert('Not started: ' + (d.error || r.status)); if (btn) btn.disabled = false; return; }
+    duPending = Date.now(); poll();
+  } catch (e) { alert('Not started: ' + e); if (btn) btn.disabled = false; }
+}
+function renderDashUpdate(box, nNewer) {
+  const u = HS().dashUpdate || {}; if (!u.available) return;
+  if (u.queued || u.state === 'running') duPending = 0;
+  const busy = u.queued || u.state === 'running' || (duPending && Date.now() - duPending < 30e3);
+  const verb = {check: 'Checking GitHub…', clear: 'Saving…'}[u.mode] || 'Updating…';
+  const row = h('div', {class: 'upd'});
+  if (busy) row.append(h('button', {disabled: '', text: u.state === 'running' ? verb : 'Queued…'}),
+    h('span', {class: 'muted', text: u.state === 'running' ? `started ${ago(u.startedAt * 1000)}` + (u.mode === 'update' || u.mode === 'keep-local' ? ' · the dashboard restarts; this page reconnects' : '') : 'waiting for the root job'}));
+  else {
+    if (nNewer) { const b = h('button', {text: `Update dashboard (${nNewer} commit${nNewer > 1 ? 's' : ''})`});
+      b.onclick = () => dashAction('update', null, `Bring ${nNewer} new commit${nNewer > 1 ? 's' : ''} from GitHub into this dashboard now?\n\nEach changed file is merged with this server's customisations. The dashboard restarts (this page reconnects), and if it isn't healthy within 90 s the old files are put back. If a file changed both here and in the repo, nothing is changed and you get to choose.`, b);
+      row.append(b); }
+    const c = h('button', {text: 'Check GitHub now', class: nNewer ? 'small' : ''});
+    c.onclick = () => dashAction('check', null, null, c);
+    row.append(c);
+  }
+  box.append(row);
+  if (busy) return;
+  const when = u.finishedAt ? whenShort(u.finishedAt * 1000) : '', by = u.requestedBy ? ' · by ' + u.requestedBy : '';
+  if (u.state === 'conflict' && nNewer) {
+    krow(box, 'Last update', `${when} · ${u.message}${by}`, 'warn');
+    const d = h('details', {open: ''}, h('summary', {text: 'Files changed both here and in the repo'}));
+    (u.conflicts || []).forEach(f => d.append(h('div', {class: 'row'}, h('span', {class: 'mono', text: f.replace(/^\/(opt\/stacks\/vps-dashboard|usr\/local\/sbin|etc\/systemd\/system)\//, '')}), h('span', {class: 'muted', text: 'conflict'}))));
+    const k = h('button', {text: 'Keep this server\'s version and update the rest'});
+    k.onclick = () => dashAction('keep-local', null, 'Keep this server\'s version of the conflicting files?\n\nRight when these commits were ported FROM this server (it already has them). Otherwise the repo\'s changes to those files are skipped: then merge them by hand over SSH instead (copies with <<<<<<< marks are in /var/lib/vpsdash-update/dashboard-update-conflicts-*).', k);
+    d.append(h('div', {class: 'upd'}, k));
+    box.append(d);
+  } else if (u.state === 'error' && u.mode !== 'clear') krow(box, 'Last update', `${when} · ${u.message}${by}`, 'bad');
+  else if (u.state === 'ok' && (u.mode === 'update' || u.mode === 'keep-local') && Date.now() / 1000 - u.finishedAt < 86400)
+    krow(box, 'Last update', `${when} · ${u.message}${(u.kept || []).length ? ` · kept this server's version of ${u.kept.length} file${u.kept.length > 1 ? 's' : ''}` : ''}${by}`, 'good');
+  else if (u.state === 'error') krow(box, 'Last action', `${when} · ${u.message}`, 'bad');
 }
 
 // Check now: POST api/dockwatch -> the backend calls Dockwatch's own HTTP API (127.0.0.1:8097, token in .env)

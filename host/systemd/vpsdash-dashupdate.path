@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for the VPS Dashboard's Dashboard code buttons (check / update from the repo)
+
+[Path]
+PathExists=/var/lib/vpsdash-actions/dashupdate.request
+Unit=vpsdash-dashupdate.service
+
+[Install]
+WantedBy=paths.target

@@ -19,7 +19,7 @@ TAILNET = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115
 UNITS = ["hostfw.service", "crowdsec.service", "crowdsec-firewall-bouncer.service", "tailscaled.service",
          "docker.service", "ssh.service", "vpsdash-backup.timer", "apt-daily-upgrade.timer",
          "vpsdash-alerts.timer", "vpsdash-upgrade.path", "vpsdash-reboot.path", "vpsdash-restore-test.timer",
-         "vpsdash-heartbeat.timer"]
+         "vpsdash-heartbeat.timer", "vpsdash-dashupdate.path"]
 UNITS = ENV("UNITS", " ".join(UNITS)).split()
 # optional parts (install.sh flags): only watch the vpsdash units that are installed
 UNITS = [u for u in UNITS if not u.startswith("vpsdash-") or os.path.exists("/etc/systemd/system/" + u)]

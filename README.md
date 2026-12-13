@@ -31,6 +31,7 @@ installed as an app (PWA, needs HTTPS).
 | Dockwatch **Check now** | Dockwatch HTTP API (`/v1/update`) | `DOCKWATCH_API_TOKEN` in `.env` |
 | Restore test row (Backups card) | `vpsdash-restore-test` (root, monthly) | `--restore-test` (needs `--backup`) |
 | Dashboard code (Maintenance card): repo updates / local changes | collector: GitHub API every 6 h, file hashes every 10 min | none (`install.sh` records the commit) |
+| Dashboard code buttons: **Update dashboard**, **Check GitHub now** | `vpsdash-dashupdate` → `vpsdash-dashboard-update` (root, on request) | `--dashboard-update-button` |
 | Push alerts to your phone | `vpsdash-alerts` (every minute) → ntfy | `--alerts`, see `extras/ntfy/README.md` |
 
 Every source is optional. When a source isn't configured, its card says so.
@@ -46,7 +47,7 @@ Admin UIs bind to `127.0.0.1` and are published on the tailnet with `tailscale s
 ```bash
 apt install python3 nftables python3-maxminddb      # do NOT enable nftables.service
 git clone https://github.com/FugginOld/vpsdashboard && cd vpsdashboard
-./install.sh                    # options: --netaudit --backup --update-button --reboot-button --alerts --restore-test --heartbeat
+./install.sh                    # options: --netaudit --backup --update-button --reboot-button --alerts --restore-test --heartbeat --dashboard-update-button
 ```
 
 `install.sh` copies the stack to `/opt/stacks/vps-dashboard` (override with `STACK_DIR=`). It
@@ -155,8 +156,39 @@ fails or is over 40 days old. Run it now: `systemctl start vpsdash-restore-test`
 `install.sh` records the commit you installed from (`vpsdash-dashboard-synced`, file
 `/etc/vpsdash/sync.json`, which also holds a hash of every installed file). The Maintenance card then
 shows newer commits on GitHub (checked every 6 h, unauthenticated API) and installed files you have
-changed since. For a fork, run `vpsdash-dashboard-synced <commit> --repo you/yourfork`. After
-updating, run `install.sh` again or `vpsdash-dashboard-synced <commit>`.
+changed since. For a fork, run `vpsdash-dashboard-synced <commit> --repo you/yourfork`.
+
+### Updating
+
+Keep the checkout you installed from: `install.sh` writes its path (`REPO_DIR`) to
+`/etc/vpsdash/vpsdash.env`. To bring in new commits, run as root:
+
+```bash
+vpsdash-dashboard-update            # shows the new commits, asks, then updates (--check: only show)
+```
+
+It fetches `origin/main` and 3-way merges every file that changed since the recorded commit into the
+installed copy, so your own edits to `server.py`, `index.html` or the host scripts stay. If a file
+changed both in the repo and on your server, nothing is changed and the merged copies (with
+`<<<<<<<` marks) go to `/var/lib/vpsdash-update/`; fix the installed file by hand, then run
+`vpsdash-dashboard-synced <commit>`. If the commits came from your own server (you ported them),
+`--keep-local` keeps the installed version of the conflicting files. Replaced files are saved in
+`/var/lib/vpsdash-update/` and put back if the dashboard isn't healthy within 90 s. New optional
+units are copied but not enabled, and config (`.env`, `services.json`, `/etc/vpsdash*`) and the host
+firewall are never touched. Running `install.sh` again also works, but it overwrites local edits.
+
+Pending features listed under "Not in repo yet" (`vpsdash-dashboard-synced <commit> --pending "…"`)
+are asked about after each update, and each one has an **In repo now** button when the buttons below
+are installed.
+
+**Buttons (optional).** With `--dashboard-update-button`, the Dashboard code section gets **Update
+dashboard (N commits)** when GitHub has newer commits, **Check GitHub now**, and after a conflict
+**Keep this server's version and update the rest**. Same pattern as the Update button: the page
+asks the backend to drop a request in `/var/lib/vpsdash-actions`, and the root unit
+`vpsdash-dashupdate.path` runs `vpsdash-dashboard-update --yes`. Status in
+`/var/lib/vpsdash-hoststatus/dashupdate.json`, full output in `/var/log/vpsdash-dashupdate.log`.
+Anyone who can open the dashboard can press it, and it runs whatever is on your repo's `main` as
+root, so only use it with a repo you control.
 
 ### Host firewall (optional, careful)
 
@@ -192,7 +224,7 @@ dashboard/            -> /opt/stacks/vps-dashboard
   app/static/         index.html (whole UI), PWA manifest + icons, world map
 host/
   sbin/               vpsdash-hoststatus, -netaudit, -backup, -upgrade, -reboot, -alerts,
-                      -restore-test, -dashboard-synced
+                      -restore-test, -dashboard-synced, -dashboard-update, -dashupdate
   systemd/            their units/timers/paths, tsacct.service, hostfw.service
   etc/                nftables-tsacct.nft (counters only), nftables-hostfw.nft, config examples
 extras/ntfy/          private ntfy server for push alerts

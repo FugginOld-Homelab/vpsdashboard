@@ -8,6 +8,9 @@
 #   ./install.sh --alerts        push alerts via ntfy every minute (see extras/ntfy/README.md)
 #   ./install.sh --restore-test  monthly restore drill of the latest backup (needs --backup set up)
 #   ./install.sh --heartbeat     dead-man's switch: ping healthchecks.io every 2 min (alerts when the VPS goes quiet)
+#   ./install.sh --dashboard-update-button
+#                                Maintenance card buttons to update the dashboard from this checkout (root, on click)
+# Later updates: vpsdash-dashboard-update (merges new commits and keeps your edits to the installed files).
 # Existing config (.env, services.json, /etc/vpsdash*) is never overwritten. The host firewall
 # (host/etc/nftables-hostfw.nft) is NOT installed: see the README, it can lock you out.
 set -euo pipefail
@@ -15,7 +18,7 @@ cd "$(dirname "$0")"
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 
 STACK=${STACK_DIR:-/opt/stacks/vps-dashboard}
-NETAUDIT=0; BACKUP=0; UPDATEBTN=0; REBOOTBTN=0; ALERTS=0; RESTORETEST=0; HEARTBEAT=0
+NETAUDIT=0; BACKUP=0; UPDATEBTN=0; REBOOTBTN=0; ALERTS=0; RESTORETEST=0; HEARTBEAT=0; DASHUPDATE=0
 for a in "$@"; do
   case $a in
     --netaudit) NETAUDIT=1 ;;
@@ -25,6 +28,7 @@ for a in "$@"; do
     --alerts) ALERTS=1 ;;
     --restore-test) RESTORETEST=1 ;;
     --heartbeat) HEARTBEAT=1 ;;
+    --dashboard-update-button) DASHUPDATE=1 ;;
     *) echo "unknown option $a"; exit 1 ;;
   esac
 done
@@ -47,12 +51,15 @@ install -m 644 dashboard/compose.yaml "$STACK/compose.yaml"
 [ -e "$STACK/services.json" ] || { install -m 644 dashboard/services.example.json "$STACK/services.json"; echo "created $STACK/services.json: edit it"; }
 
 echo "== host scripts and units"
-install -m 755 host/sbin/vpsdash-hoststatus host/sbin/vpsdash-dashboard-synced /usr/local/sbin/
+install -m 755 host/sbin/vpsdash-hoststatus host/sbin/vpsdash-dashboard-synced host/sbin/vpsdash-dashboard-update /usr/local/sbin/
 install -m 644 host/etc/nftables-tsacct.nft /etc/
 install -m 644 host/systemd/vpsdash-hoststatus.{service,timer} host/systemd/tsacct.service /etc/systemd/system/
 mkdir -p /etc/vpsdash /var/lib/vpsdash-hoststatus /var/lib/vpsdash-backup
 chmod 755 /var/lib/vpsdash-hoststatus /var/lib/vpsdash-backup
 [ -e /etc/vpsdash/vpsdash.env ] || install -m 644 host/etc/vpsdash.env.example /etc/vpsdash/vpsdash.env
+# where vpsdash-dashboard-update finds this checkout and the stack
+grep -q '^REPO_DIR=' /etc/vpsdash/vpsdash.env || echo "REPO_DIR=$PWD" >> /etc/vpsdash/vpsdash.env
+grep -q '^STACK_DIR=' /etc/vpsdash/vpsdash.env || echo "STACK_DIR=$STACK" >> /etc/vpsdash/vpsdash.env
 UNITS="tsacct.service vpsdash-hoststatus.timer"
 
 if [ $NETAUDIT = 1 ]; then
@@ -103,6 +110,14 @@ if [ $HEARTBEAT = 1 ]; then
   mkdir -p /etc/vpsdash-heartbeat; chmod 700 /etc/vpsdash-heartbeat
   [ -e /etc/vpsdash-heartbeat/env ] || { install -m 600 host/etc/heartbeat.env.example /etc/vpsdash-heartbeat/env; echo "created /etc/vpsdash-heartbeat/env: add your healthchecks.io ping URL"; }
   UNITS="$UNITS vpsdash-heartbeat.timer"
+fi
+
+if [ $DASHUPDATE = 1 ]; then
+  git rev-parse HEAD >/dev/null 2>&1 || { echo "--dashboard-update-button needs this to be a git checkout"; exit 1; }
+  install -m 755 host/sbin/vpsdash-dashupdate /usr/local/sbin/
+  install -m 644 host/systemd/vpsdash-dashupdate.{service,path} /etc/systemd/system/
+  install -d -o 65534 -g 65534 -m 0700 /var/lib/vpsdash-actions
+  UNITS="$UNITS vpsdash-dashupdate.path"
 fi
 
 systemctl daemon-reload
