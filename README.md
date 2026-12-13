@@ -46,7 +46,7 @@ Admin UIs bind to `127.0.0.1` and are published on the tailnet with `tailscale s
 
 ```bash
 apt install python3 nftables python3-maxminddb      # do NOT enable nftables.service
-git clone https://github.com/FugginOld/vpsdashboard && cd vpsdashboard
+git clone https://github.com/FugginOld-Homelab/vpsdashboard && cd vpsdashboard
 ./install.sh                    # options: --netaudit --backup --update-button --reboot-button --alerts --restore-test --heartbeat --dashboard-update-button
 ```
 
@@ -131,7 +131,7 @@ Name throwaway test containers `zz-test-*`; the timeline ignores them.
 
 ### Dockwatch Check now (optional)
 
-If you run [Dockwatch](https://github.com/fugginold/dockwatch), the Dockwatch card can start a scan.
+If you run [Dockwatch](https://github.com/FugginOld-Homelab/dockwatch), the Dockwatch card can start a scan.
 Give Dockwatch `--http-api-update --http-api-periodic-polls` (without the second flag the API
 turns the schedule off), a token in `DOCKWATCH_HTTP_API_TOKEN`, and publish its port 8080 on
 `127.0.0.1:8097`. Put the same token in the dashboard's `.env` as `DOCKWATCH_API_TOKEN`. A scan
