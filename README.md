@@ -20,6 +20,7 @@ installed as an app (PWA, needs HTTPS).
 | Now playing | Plex `/status/sessions`, Jellyfin `/Sessions` | token / API key |
 | Maintenance, reboot-required, apt, unattended-upgrades, SSH logins, public exposure check, Dockwatch, post-quantum check | `vpsdash-hoststatus` (root, every minute) → `/var/lib/vpsdash-hoststatus/status.json` | installed by `install.sh` |
 | Where traffic comes from (world map) | same collector, every 10 min → `geo.json` | `python3-maxminddb` + CrowdSec's GeoLite2 DBs |
+| Tailnet map **US map** view (devices and web visitors placed by GeoIP of their public address; home at `HOME_LATLON`, else GeoIP of `HOME_IP`) | same collector: `tailnet.geo` every minute, visitor locations in `geo.json` | as above. State outlines: US Census Bureau (public domain) via [us-atlas](https://github.com/topojson/us-atlas) 3.0.1, simplified, in `static/us-states.json` |
 | Tailnet grant audit | `vpsdash-netaudit` (root, nmap over `tailscale0`, every 6 h) | `--netaudit` |
 | Backups | `/var/lib/vpsdash-backup/status.json` | `--backup` (restic), or any job that writes that file |
 | Update button (Maintenance card) | `vpsdash-upgrade` (root, on request) | `--update-button` |

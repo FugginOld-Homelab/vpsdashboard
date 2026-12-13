@@ -133,6 +133,13 @@ td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; 
 .tn-key i { display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; background: var(--c); }
 .tn-fig { position: relative; height: 440px; border-radius: 10px; background: var(--wash); touch-action: manipulation; }
 .tn-fig > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tn-fig.us { height: auto; aspect-ratio: 960 / 600; }
+.tn-fig svg .us-st { fill: var(--grid); stroke: var(--surface); stroke-width: 1; stroke-linejoin: round; vector-effect: non-scaling-stroke; opacity: .7; }
+.tn-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tn-extra { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--ink-2); align-items: center; }
+.tn-extra:empty { display: none; }
+.tn-extra b { color: var(--ink); font-weight: 600; }
+.tn-extra button { font-size: 12px; padding: 2px 8px; }
 .tn-fig svg text { font-size: 12px; fill: var(--ink-2); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
 .tn-fig svg .nm { fill: var(--ink); font-weight: 650; font-size: 13px; }
 .tn-fig svg .node { cursor: pointer; outline: none; }
@@ -512,15 +519,17 @@ a.repo { font-size: 12px; font-weight: 400; color: var(--ink-2); margin-left: 4p
       <h2>Tailnet map <span class="src">Tailscale · every 5 s</span></h2>
       <p class="sub" id="tnSub">Every device that talks to this VPS over Tailscale, plus public visitors to the NPM sites. Line thickness follows throughput.</p>
       <div class="tn-bar">
+        <span role="group" aria-label="Map view" id="tnView"><button aria-pressed="true" data-v="devices">Devices</button> <button aria-pressed="false" data-v="map">US map</button></span>
         <span role="group" aria-label="Link labels" id="tnMode"><button aria-pressed="true" data-m="rate">Live rate</button> <button aria-pressed="false" data-m="total">Since tailscaled start</button></span>
         <span class="sp"></span>
         <span class="tn-key"><i style="--c:var(--s1)"></i>Received by VPS</span>
         <span class="tn-key"><i style="--c:var(--s3)"></i>Sent by VPS</span>
         <span class="tn-key"><i style="--c:var(--axis)"></i>Idle or offline</span>
-        <span class="tn-key"><i style="--c:var(--s3);height:0;border-top:3px dotted var(--s3);background:none"></i>Internet client via NPM</span>
+        <span class="tn-key" id="tnNetKey"><i style="--c:var(--s3);height:0;border-top:3px dotted var(--s3);background:none"></i>Internet client via NPM</span>
       </div>
       <div class="tn">
-        <div class="tn-fig" id="tnFig"><svg id="tnSvg" role="img" aria-label="Tailnet map with this server in the centre"></svg></div>
+        <div class="tn-col"><div class="tn-fig" id="tnFig"><svg id="tnSvg" role="img" aria-label="Tailnet map with this server in the centre"></svg></div>
+        <div class="tn-extra" id="tnExtra"></div></div>
         <aside class="tn-panel" id="tnPanel" aria-live="polite"></aside>
       </div>
     </div>
@@ -976,6 +985,7 @@ function renderPeers() {
 
 // ---------- Tailnet map (hub = this VPS, spokes = peers; rates from the backend's 5 s sampler) ----------
 let tnSel = null, tnMode = 'rate', tnDots = [], tnPos = {}, tnLast = 0, tnRaf = 0;
+let tnView = (() => { try { return localStorage.getItem('tnView') === 'map' ? 'map' : 'devices'; } catch (_) { return 'devices'; } })();
 const tnEpSeen = {};   // ip -> last direct public IP, so a peer that briefly falls back to DERP keeps its place
 const TN_PORTS = {22: 'SSH', 80: 'HTTP', 443: 'HTTPS', 5001: 'ADS-B', 8000: 'restic backups', 8096: 'Jellyfin', 32400: 'Plex'};
 const TN_LOCAL = {22: 'SSH into VPS', 53: 'DNS', 45876: 'Beszel agent'};
@@ -1029,9 +1039,13 @@ function tnOrder(peers) {
 function renderTailnet() {
   const card = CARDS.tailnet; if (!card) return;
   const svg = $('#tnSvg'), fig = $('#tnFig'), panel = $('#tnPanel'), ts = LIVE?.tailscale;
+  fig.classList.toggle('us', tnView === 'map'); $('#tnExtra').replaceChildren();
+  const nk = $('#tnNetKey i'); if (nk) nk.style.borderTopColor = tnView === 'map' ? 'var(--s2)' : 'var(--s3)';   // the US view draws web visitors in orange
   const W = fig.clientWidth, H = fig.clientHeight; if (!W || !H) return;
   svg.replaceChildren(); tnDots = [];
   if (!ts?.ok) { panel.replaceChildren(h('div', {class: 'empty', text: ts ? ts.error : 'Waiting for Tailscale…'})); return; }
+  if (tnView === 'map') { renderTnUs(svg, W, H, ts, panel); return; }
+  svg.setAttribute('aria-label', 'Tailnet map with ' + (ts.self?.name || SITE_NAME) + ' in the centre');
   const peers = ts.peers, {order: tOrder, groups} = tnOrder(peers);
   // Public visitors to the NPM sites (not on the tailnet), placed as one block opposite the home group
   const nets = (LIVE?.internet?.ok ? LIVE.internet.clients : []).map(c => ({...c, id: 'net:' + c.ip, net: true}));
@@ -1151,6 +1165,7 @@ function tnRenderNet(panel, c) {
     h('div', {}, h('div', {class: 'k', text: 'Last 10 min'}), h('div', {class: 'v', text: bytes(c.bytes)})));
   const dl = h('dl'); const row = (k, v) => dl.append(h('dt', {text: k}), v instanceof Node ? h('dd', {}, v) : h('dd', {text: v}));
   row('Public IP', h('span', {}, h('span', {class: 'mono', text: c.ip}), c.home ? ' (home)' : ''));
+  row('Location', c.home ? 'Home' : c.loc ? `${c.loc[2]} (GeoIP, approximate)` : 'not located yet (within 10 min)');
   if (c.client) row('App', c.client);
   c.sessions.forEach(x => row(x.server, h('span', {}, h('span', {style: 'font-weight:600', text: x.title}),
     ` · ${x.state}` + (x.method ? ` · ${x.method}` : '') + (x.quality ? ` · ${x.quality}` : '') + (x.kbps ? ` · ${nf(x.kbps / 1000, 1)} Mbps` : '') + (x.user ? ` · ${x.user}` : ''),
@@ -1181,6 +1196,7 @@ function tnRenderPanel(panel, ts, totals) {
   if (self) {
     row('Tailscale IP', h('span', {class: 'mono', text: ts.self?.ip || '—'}));
     row('Tailnet', ts.tailnet || '—');
+    const gs = LIVE?.host?.tailnet?.geo?.self; if (gs) row('Location', `${gs.place} (GeoIP of the public IP)`);
     row('Since start', `↓ ${bytes(ts.peers.reduce((a, q) => a + q.rx, 0))} · ↑ ${bytes(ts.peers.reduce((a, q) => a + q.tx, 0))}`);
     const svc = LIVE?.host?.tailnet?.services || {}, nm = Object.fromEntries(ts.peers.map(q => [q.ip, q.name]));
     const all = Object.entries(svc).flatMap(([ip, rows]) => rows.map(r => ({...r, peer: nm[ip] || ip}))).sort((a, b) => (b.rx + b.tx) - (a.rx + a.tx));
@@ -1192,6 +1208,9 @@ function tnRenderPanel(panel, ts, totals) {
   row('OS', p.os || '—');
   row('Path', !p.online ? (p.lastSeen ? 'last seen ' + ago(p.lastSeen) : 'offline') : p.conn === 'direct' ? 'direct · ' + (p.endpoint || '') : p.conn === 'idle' ? 'idle (no recent traffic)' : 'via DERP relay ' + (p.relay || ''));
   if (p.online && p.lastHandshake) row('Handshake', ago(p.lastHandshake));
+  const gl = LIVE?.host?.tailnet?.geo?.peers?.[p.ip];
+  row('Location', !gl ? 'unknown (no public address seen)' : gl.home ? 'Home' + (gl.src === 'last known' ? ' · last known' : '')
+    : `${gl.place} · GeoIP of ${gl.ip}${gl.acc ? `, about ±${gl.acc} km` : ''}` + (gl.src === 'last known' ? ' · last known' : gl.src === 'advertised' ? ' · advertised address' : ''));
   const lat = p.online && tnLatency(p.ip); if (lat) row('Latency', lat);
   const sh = (p.rx + p.tx) / totals * 100;
   row('Since start', `↓ ${bytes(p.rx)} · ↑ ${bytes(p.tx)} · ${sh < 0.1 ? '<0.1' : nf(sh, 1)}% of tailnet`);
@@ -1211,7 +1230,11 @@ function tnPlace(dt) {
   tnDots.forEach(d => { const b = tnPos[d.ip]; if (!b) return;
     d.t = (d.t + d.v * dt) % 1;
     const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L, f = d.d === 'i' ? 1 - d.t : d.t;
-    d.el.setAttribute('cx', (a.x + dx * f + nx * 4 * d.side).toFixed(1)); d.el.setAttribute('cy', (a.y + dy * f + ny * 4 * d.side).toFixed(1)); });
+    const off = b.off ?? 4;
+    if (b.c) { const g = 1 - f;   // US view: quadratic curve from the VPS (a) via b.c to b
+      d.el.setAttribute('cx', (g * g * a.x + 2 * g * f * b.c.x + f * f * b.x + nx * off * d.side).toFixed(1));
+      d.el.setAttribute('cy', (g * g * a.y + 2 * g * f * b.c.y + f * f * b.y + ny * off * d.side).toFixed(1)); return; }
+    d.el.setAttribute('cx', (a.x + dx * f + nx * off * d.side).toFixed(1)); d.el.setAttribute('cy', (a.y + dy * f + ny * off * d.side).toFixed(1)); });
 }
 function tnAnimate() {
   if (tnRaf || tnReduce.matches || !tnDots.length) return;
@@ -1220,6 +1243,154 @@ function tnAnimate() {
     tnPlace(tnLast ? Math.min(.05, (t - tnLast) / 1000) : 0); tnLast = t; tnRaf = requestAnimationFrame(step); };
   tnRaf = requestAnimationFrame(step);
 }
+// ---------- Tailnet map, US view: devices placed by GeoIP of their public address (host collector: host.tailnet.geo) ----------
+// Albers equal-area conic like the usual "Albers USA" map, with Alaska and Hawaii insets; map units 960 x 600.
+let USMAP = null, usBusy = false;
+async function tnUsLoad() {
+  if (USMAP || usBusy) return; usBusy = true;
+  try { const j = await fetch('us-states.json').then(r => r.json());
+    USMAP = j.states.map(st => { const reg = st.id === '02' ? 'AK' : st.id === '15' ? 'HI' : 'L48';
+      return st.rings.map(r => { let d = ''; for (let i = 0; i < r.length; i += 2) { const [x, y] = usProj(r[i], r[i + 1], reg); d += (i ? 'L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1); } return d + 'Z'; }).join(''); });
+    renderTailnet(); } catch (_) {}
+  usBusy = false;
+}
+function usAlbers(lon, lat, lon0, lat0, p1, p2) {
+  const R = Math.PI / 180, n = (Math.sin(p1 * R) + Math.sin(p2 * R)) / 2, C = Math.cos(p1 * R) ** 2 + 2 * n * Math.sin(p1 * R);
+  const r0 = Math.sqrt(C - 2 * n * Math.sin(lat0 * R)) / n, dl = ((lon - lon0 + 540) % 360) - 180;
+  const r = Math.sqrt(Math.max(0, C - 2 * n * Math.sin(lat * R))) / n, t = n * dl * R;
+  return [r * Math.sin(t), r0 - r * Math.cos(t)];
+}
+function usRegion(lon, lat) {   // null = outside the drawn US
+  if (lat > 50.5 && lat < 72 && (lon < -129 || lon > 170)) return 'AK';
+  if (lat > 18.5 && lat < 23.5 && lon > -161 && lon < -154) return 'HI';
+  if (lon > -125.5 && lon < -66.5 && lat > 24.3 && lat < 49.5) return 'L48';
+  return null;
+}
+function usProj(lon, lat, reg) {
+  const K = 1150;
+  if (reg === 'AK') { const [x, y] = usAlbers(lon, lat, -154, 58.5, 55, 65); return [480 + x * K * .35 - .30 * K, 300 - y * K * .35 + .205 * K]; }
+  if (reg === 'HI') { const [x, y] = usAlbers(lon, lat, -157, 19.9, 8, 18); return [480 + x * K - .205 * K, 300 - y * K + .215 * K]; }
+  const [x, y] = usAlbers(lon, lat, -96, 38.7, 29.5, 45.5); return [480 + x * K, 300 - y * K];
+}
+function renderTnUs(svg, W, H, ts, panel) {
+  svg.setAttribute('aria-label', 'US map of tailnet devices and web visitors, linked to this VPS');
+  const geo = LIVE?.host?.tailnet?.geo, extra = $('#tnExtra');
+  const nets = (LIVE?.internet?.ok ? LIVE.internet.clients : []).map(c => ({...c, id: 'net:' + c.ip, net: true}));
+  if (tnSel && tnSel !== 'self' && !ts.peers.some(p => p.ip === tnSel) && !nets.some(c => c.id === tnSel)) tnSel = null;
+  if (!tnSel) tnSel = (ts.peers.find(p => p.online) || {}).ip || 'self';
+  if (!USMAP) { tnUsLoad(); el('text', {x: W / 2, y: H / 2, 'text-anchor': 'middle'}, svg).textContent = 'Loading the map…'; tnRenderPanel(panel, ts, 1); return; }
+  const s = Math.min(W / 960, H / 600), ox = (W - 960 * s) / 2, oy = (H - 600 * s) / 2;
+  const P = (lat, lon) => { const reg = lat == null ? null : usRegion(lon, lat); if (!reg) return null; const [x, y] = usProj(lon, lat, reg); return {x: ox + x * s, y: oy + y * s}; };
+  const g0 = el('g', {transform: `translate(${ox.toFixed(1)},${oy.toFixed(1)}) scale(${s.toFixed(4)})`}, svg);
+  USMAP.forEach(d => el('path', {d, class: 'us-st'}, g0));
+  if (!geo || geo.error || !geo.self) {
+    el('text', {x: W / 2, y: 22, 'text-anchor': 'middle'}, svg).textContent = geo?.error ? 'Locations unavailable: ' + geo.error : 'Locations not collected yet (vpsdash-hoststatus, every minute)';
+    tnRenderPanel(panel, ts, 1); return;
+  }
+  const vps = P(geo.self.lat, geo.self.lon) || {x: W - 40, y: 40};
+  tnPos = {self: {...vps}};
+  const narrow = W < 520;
+  // group everything at about the same place (0.5°) onto one pin
+  const groups = new Map(), outside = [], unknown = [];
+  const add = (item, loc) => { if (!loc) { unknown.push(item); return; } const pt = loc.cc && loc.cc !== 'US' ? null : P(loc.lat, loc.lon);
+    if (!pt) { outside.push({...item, place: loc.place}); return; }
+    const k = loc.home ? 'home' : `${Math.round(loc.lat * 2)},${Math.round(loc.lon * 2)}`;
+    if (!groups.has(k)) groups.set(k, {pt, place: loc.home ? 'Home' : loc.place, home: !!loc.home, items: []});
+    groups.get(k).items.push(item); };
+  ts.peers.forEach(p => add(p, geo.peers?.[p.ip]));
+  nets.forEach(c => add(c, c.home ? (geo.home ? {...geo.home, home: true} : null) : c.loc ? {lat: c.loc[0], lon: c.loc[1], place: c.loc[2], cc: c.loc[3]} : null));
+  const key = p => p.net ? p.id : p.ip;
+  const linkG = el('g', {}, svg), dotG = el('g', {}, svg), pinG = el('g', {}, svg);
+  const maxTot = Math.max(1, ...ts.peers.map(p => Math.max(p.rx, p.tx)));
+  groups.forEach(gr => {
+    const dx = gr.pt.x - vps.x, dy = gr.pt.y - vps.y, L = Math.hypot(dx, dy) || 1, sgn = dx < 0 ? 1 : -1;   // bow the arcs upwards
+    gr.items.forEach((it, i) => {
+      const k = sgn * (0.12 + i * 0.07), c = {x: (vps.x + gr.pt.x) / 2 + (-dy / L) * L * k, y: (vps.y + gr.pt.y) / 2 + (dx / L) * L * k};
+      tnPos[key(it)] = {x: gr.pt.x, y: gr.pt.y, c, off: 2.5};
+      const nx = -dy / L, ny = dx / L, path = off => `M${(vps.x + nx * off).toFixed(1)},${(vps.y + ny * off).toFixed(1)} Q${(c.x + nx * off).toFixed(1)},${(c.y + ny * off).toFixed(1)} ${(gr.pt.x + nx * off).toFixed(1)},${(gr.pt.y + ny * off).toFixed(1)}`;
+      const sel = tnSel === key(it), g = el('g', {class: 'lnk'}, linkG);
+      const dot = (d, col, side, r) => { if (r > 0) { const n = Math.max(1, Math.min(6, Math.round(Math.log10(r + 1))));
+        for (let j = 0; j < n; j++) tnDots.push({ip: key(it), d, side, t: j / n, v: .1 + Math.log10(r + 10) * .045, el: el('circle', {r: 2.4, fill: col, stroke: 'var(--surface)', 'stroke-width': 1}, dotG)}); } };
+      if (it.net) {
+        const r = it.rateOut, act = Date.now() / 1000 - it.lastSeen < 120 || it.sessions.some(x => x.state === 'playing');
+        el('path', {d: path(0), fill: 'none', stroke: act ? 'var(--s2)' : 'var(--axis)', 'stroke-width': act ? tnWidth(r) : 1.5, 'stroke-dasharray': '1 6', 'stroke-linecap': 'round', opacity: sel ? 1 : .7}, g);
+        if (act) dot('o', 'var(--s2)', 0, r);
+        onHover(g, e => showTip(e, it.name + ' ↔ ' + (ts.self?.name || 'VPS') + ' (public)', [[css('--s2'), tnRateFmt(r), 'sent (' + it.rateSource + ')'], [css('--axis'), bytes(it.bytes), 'last 10 min']]));
+      } else {
+        const r = tnLatest(it.ip), on = it.online && it.conn !== 'idle';
+        if (!on) el('path', {d: path(0), fill: 'none', stroke: 'var(--axis)', 'stroke-width': 1.5, 'stroke-dasharray': '4 5'}, g);
+        else [['i', 'var(--s1)', 1], ['o', 'var(--s3)', -1]].forEach(([d, col, side]) => {
+          const w = tnMode === 'rate' ? tnWidth(r[d]) : 1.5 + 10.5 * Math.sqrt((d === 'i' ? it.rx : it.tx) / maxTot);
+          el('path', {d: path(2.5 * side), fill: 'none', stroke: col, 'stroke-width': w, 'stroke-linecap': 'round', opacity: sel ? 1 : .6}, g);
+          dot(d, col, side, r[d]); });
+        onHover(g, e => showTip(e, it.name + ' ↔ ' + (ts.self?.name || 'VPS'), on ? [[css('--s1'), tnRateFmt(r.i), 'received'], [css('--s3'), tnRateFmt(r.o), 'sent']] : [[css('--axis'), it.online ? 'idle' : 'offline', '']]));
+        if (sel && on && !narrow) { const t = el('text', {x: ((vps.x + 2 * c.x + gr.pt.x) / 4).toFixed(1), y: ((vps.y + 2 * c.y + gr.pt.y) / 4 - 10).toFixed(1), 'text-anchor': 'middle'}, g);
+          t.textContent = tnMode === 'rate' ? `↓ ${tnRateFmt(r.i)}  ↑ ${tnRateFmt(r.o)}` : `↓ ${bytes(it.rx)}  ↑ ${bytes(it.tx)}`; }
+      }
+      el('path', {d: path(0), fill: 'none', stroke: 'transparent', 'stroke-width': 14}, g);
+      g.addEventListener('pointerleave', hideTip); g.addEventListener('click', () => tnSelect(key(it)));
+    });
+  });
+  const clickable = (g, id, label) => { g.setAttribute('class', 'node' + (tnSel === id ? ' sel' : '')); g.setAttribute('tabindex', 0); g.setAttribute('role', 'button'); g.setAttribute('aria-label', label);
+    g.addEventListener('click', () => tnSelect(id)); g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tnSelect(id); } }); };
+  const pin = (pt, col, r, parent) => { el('circle', {cx: pt.x, cy: pt.y, r: r + 7, fill: col, opacity: .2}, parent); el('circle', {cx: pt.x, cy: pt.y, r, fill: col, stroke: 'var(--surface)', 'stroke-width': 2}, parent); };
+  const dotCol = it => it.net ? (it.sessions.some(x => x.state === 'playing') ? 'var(--s2)' : Date.now() / 1000 - it.lastSeen < 120 ? 'var(--good)' : 'var(--axis)')
+    : it.online && it.conn !== 'idle' ? 'var(--good)' : 'var(--axis)';
+  // labels: try right of the pin, then left; skip a label that would collide or leave the map
+  const used = [], fits = r => r.x >= 2 && r.y >= 2 && r.x + r.w <= W - 2 && r.y + r.h <= H - 2 &&
+    !used.some(u => r.x < u.x + u.w && u.x < r.x + r.w && r.y < u.y + u.h && u.y < r.y + r.h);
+  const tw = (t, px) => t.length * px * .56;
+  const label = (g, pt, title, sub) => {
+    const w = Math.max(tw(title, 13), sub ? tw(sub, 12) : 0) + 6, ht = sub ? 34 : 18;
+    for (const right of [true, false]) {
+      const r = {x: right ? pt.x + 12 : pt.x - 12 - w, y: pt.y - 15, w, h: ht};
+      if (!fits(r)) continue; used.push(r);
+      const x = right ? pt.x + 15 : pt.x - 15, anchor = right ? 'start' : 'end';
+      const a = el('text', {x, y: pt.y - 2, 'text-anchor': anchor, class: 'nm'}, g); a.textContent = title;
+      if (sub) { const b = el('text', {x, y: pt.y + 13, 'text-anchor': anchor}, g); b.textContent = sub; }
+      return true;
+    }
+    return sub ? label(g, pt, title, '') : false;
+  };
+  const rowW = 150, rowH = 22;
+  const hub = el('g', {}, pinG); pin(vps, 'var(--s3)', 7, hub); used.push({x: vps.x - 9, y: vps.y - 9, w: 18, h: 18});
+  groups.forEach(gr => used.push({x: gr.pt.x - 8, y: gr.pt.y - 8, w: 16, h: 16}));
+  label(hub, vps, ts.self?.name || 'VPS', narrow ? '' : `${geo.self.place} (GeoIP)`);
+  el('title', {}, hub).textContent = `${ts.self?.name || 'VPS'} · ${geo.self.place} (GeoIP)`;
+  clickable(hub, 'self', 'This VPS');
+  groups.forEach(gr => {
+    const g = el('g', {}, pinG), many = gr.items.length > 1;
+    pin(gr.pt, gr.items.every(i => i.net) ? 'var(--s2)' : 'var(--s1)', 6, g);
+    el('title', {}, g).textContent = `${gr.place}: ${gr.items.map(i => i.name).join(', ')}`;
+    if (!many) { const it = gr.items[0]; label(g, gr.pt, it.name || '', narrow ? '' : it.net ? `${gr.place} · public` : gr.place); clickable(g, key(it), `${it.name}, ${gr.place}`); return; }
+    const n = gr.items.length, boxH = 18 + n * (rowH + 3);
+    const spot = narrow ? null : [true, false].map(right => ({x: right ? gr.pt.x + 12 : gr.pt.x - 12 - rowW, y: Math.max(4, Math.min(H - 4 - boxH, gr.pt.y - 14)), w: rowW, h: boxH})).find(fits);
+    if (!spot) { label(g, gr.pt, `${gr.place} · ${n}`, ''); clickable(g, key(gr.items.find(i => tnSel === key(i)) || gr.items[0]), `${gr.place}, ${n} devices`); return; }
+    used.push(spot);
+    const head = el('text', {x: spot.x + 2, y: spot.y + 12, class: 'nm'}, g); head.textContent = `${gr.place} · ${n}`;
+    gr.items.forEach((it, i) => { const rg = el('g', {}, g), y = spot.y + 18 + i * (rowH + 3), x0 = spot.x;
+      el('rect', {x: x0, y, width: rowW, height: rowH, rx: 6}, rg);
+      el('circle', {cx: x0 + 11, cy: y + rowH / 2, r: 3.5, fill: dotCol(it)}, rg);
+      const t = el('text', {x: x0 + 20, y: y + rowH / 2 + 4, style: 'font-size:12px;fill:var(--ink)'}, rg);
+      const nm = it.name || ''; t.textContent = nm.length > 19 ? nm.slice(0, 18) + '…' : nm;
+      if (it.net) el('rect', {x: x0, y, width: rowW, height: rowH, rx: 6, fill: 'none', stroke: 'var(--s2)', 'stroke-dasharray': '3 3', opacity: .6}, rg);
+      clickable(rg, key(it), `${it.name}, ${gr.place}`); });
+  });
+  // places the US map can't show
+  const list = (label, items, why) => { if (!items.length) return; extra.append(h('b', {text: label}));
+    items.forEach(it => { const b = h('button', {type: 'button', 'aria-pressed': String(tnSel === key(it)), text: it.name + (it.place ? ' · ' + it.place : '')}); b.onclick = () => tnSelect(key(it)); extra.append(b); });
+    if (why) extra.append(h('span', {text: why})); };
+  list('Outside the US', outside);
+  list('Location unknown', unknown, unknown.some(i => i.net) ? 'web visitors are placed within 10 min' : '');
+  const on = ts.peers.filter(p => p.online).length, places = groups.size + outside.length;
+  setText('#tnSub', `${on} of ${ts.peers.length} devices online, at ${places} place${places === 1 ? '' : 's'}` +
+    (nets.length ? `, plus ${nets.length} public client${nets.length > 1 ? 's' : ''} via NPM` : '') + '. Places come from GeoIP of each public address, so they are approximate; home is a fixed marker.');
+  tnRenderPanel(panel, ts, ts.peers.reduce((t, p) => t + p.rx + p.tx, 0) || 1);
+  tnPlace(0); tnAnimate();
+}
+document.querySelectorAll('#tnView button').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.v === tnView));
+  b.addEventListener('click', () => { tnView = b.dataset.v; try { localStorage.setItem('tnView', tnView); } catch (_) {}
+    document.querySelectorAll('#tnView button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); renderTailnet(); }); });
 document.querySelectorAll('#tnMode button').forEach(b => b.addEventListener('click', () => { tnMode = b.dataset.m;
   document.querySelectorAll('#tnMode button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); renderTailnet(); }));
 // Faster refresh for the map while its tab is open (the main poll is every 15 s)

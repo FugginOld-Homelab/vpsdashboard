@@ -550,7 +550,63 @@ def collect_tailnet(old, old_raw, now):
                 hist = ((lat.get(ip) or {}).get("hist") or [])[-59:] + [[round(now), r["ms"]]]
                 lat[ip] = {**r, "at": round(now), "hist": hist}
     out["latency"] = lat
+    try:
+        out["geo"] = _tn_geo(peers, old.get("geo") or {}, now)
+    except Exception as e:
+        out["geo"] = {"error": f"{type(e).__name__}: {str(e)[:120]}"}
     return out, new_raw
+
+
+def _geo_place(city, ip):
+    """GeoIP of one address: {lat, lon, place, cc, acc} or None. The home IP is labelled Home, at HOME_LATLON if set."""
+    home = bool(HOME_IP) and ip == HOME_IP
+    if home and HOME_LATLON:
+        return {"lat": HOME_LATLON[0], "lon": HOME_LATLON[1], "place": "Home", "cc": None, "home": True}
+    g = city.get(ip) or {}
+    loc = g.get("location") or {}
+    if loc.get("latitude") is None:
+        return None
+    c = g.get("country") or g.get("registered_country") or {}
+    cc = c.get("iso_code")
+    if home:
+        return {"lat": round(loc["latitude"], 2), "lon": round(loc["longitude"], 2), "place": "Home", "cc": cc, "home": True}
+    region = (g.get("subdivisions") or [{}])[0].get("iso_code") if cc == "US" else (c.get("names") or {}).get("en")
+    place = ", ".join(x for x in (((g.get("city") or {}).get("names") or {}).get("en"), region) if x) or cc or "?"
+    return {"lat": round(loc["latitude"], 2), "lon": round(loc["longitude"], 2), "place": place, "cc": cc, "acc": loc.get("accuracy_radius")}
+
+
+def _tn_geo(peers, old, now):
+    """Where each tailnet peer is, for the tailnet map's US view: GeoIP of its public WireGuard endpoint
+    (CurAddr when direct, else the first public address it advertises). A peer with no public address
+    keeps its last known place for 7 days."""
+    import maxminddb
+    city = maxminddb.open_database(GEO_DB)
+    oldp = old.get("peers") or {}
+    home = _geo_place(city, HOME_IP) if HOME_IP else None
+    out = {"self": _geo_place(city, VPS_IP) if VPS_IP else None,
+           "home": {"lat": home["lat"], "lon": home["lon"]} if home else None, "peers": {}}
+    for p in peers:
+        ips = p.get("TailscaleIPs") or []
+        if not ips:
+            continue
+        cur = p.get("CurAddr") or ""
+        pub = None
+        for a in [cur] + list(p.get("Addrs") or []):
+            host = a.rsplit(":", 1)[0].strip("[]") if a else ""
+            try:
+                if host and ipaddress.ip_address(host).is_global:
+                    pub = host
+                    break
+            except ValueError:
+                continue
+        r = _geo_place(city, pub) if pub else None
+        if r:
+            r.update(ip=pub, src="direct" if cur and cur.rsplit(":", 1)[0].strip("[]") == pub else "advertised", at=round(now))
+        elif (oldp.get(ips[0]) or {}).get("at", 0) > now - 7 * 86400:
+            r = {**oldp[ips[0]], "src": "last known"}
+        if r:
+            out["peers"][ips[0]] = r
+    return out
 
 
 # ---------------- Geo map of everything CrowdSec reads (NPM logs + sshd), refreshed every 10 min ----------------
@@ -757,6 +813,12 @@ def collect_geo():
                 pt["ipl"].append({"ip": ip, "org": org, "cls": cls, "req": r["req"], "ssh": r["ssh"], "alerts": r["alerts"],
                                   "scen": sorted(x for x in r["scen"] if x)[:3], "banned": is_banned, "last": round(r["last"]),
                                   "home": ip == HOME_IP})
+    recent = {}   # last 24 h: ip -> [lat, lon, place, cc], for the tailnet map's US view (internet clients)
+    for ip, r in ips.items():
+        if r["req"][0]:
+            g = _geo_place(city, ip)
+            if g:
+                recent[ip] = [g["lat"], g["lon"], g["place"], g["cc"]]
     out_pts = []
     for pt in points.values():
         rank = {c: k for k, c in enumerate(_CLS_ORDER)}
@@ -768,6 +830,7 @@ def collect_geo():
             "countries": sorted(countries.values(), key=lambda c: -sum(c["w"].get("30d", {}).get("ips", {}).values())),
             "unknown": dict(zip([w for w, _ in WINDOWS], unknown)), "bannedNow": len(banned),
             "markers": {"vps": [vps.get("latitude"), vps.get("longitude")], "home": list(HOME_LATLON) if HOME_LATLON else _home_geo(city)},
+            "recent": recent,
             "geoDbBuilt": city.metadata().build_epoch}
 
 

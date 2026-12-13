@@ -871,7 +871,26 @@ def fetch_internet():
                     "sites": sorted(c["sites"].values(), key=lambda s_: -s_["bytes"]),
                     "sessions": [{k: x.get(k) for k in ("server", "title", "state", "kbps", "method", "quality", "user", "guessed")} for x in c["sessions"]]})
     out.sort(key=lambda c: (-bool(c["sessions"]), -c["rateOut"], -c["lastSeen"]))
+    locs = _recent_geo()
+    for c in out[:6]:   # [lat, lon, place, cc] for the tailnet map's US view; None until geo.json next rebuilds (10 min)
+        c["loc"] = locs.get(c["ip"])
     return {"ok": True, "window": NET_WINDOW, "clients": out[:6], "more": max(0, len(out) - 6)}
+
+
+_recent_geo_cache = {"m": None, "d": {}}
+
+
+def _recent_geo():
+    """ip -> [lat, lon, place, cc] for addresses seen in the NPM logs in the last 24 h (geo.json "recent", by vpsdash-hoststatus)."""
+    path = os.path.join(os.path.dirname(HOST_STATUS), "geo.json")
+    try:
+        m = os.path.getmtime(path)
+        if m != _recent_geo_cache["m"]:
+            with open(path) as f:
+                _recent_geo_cache.update(m=m, d=json.load(f).get("recent") or {})
+    except (OSError, ValueError):
+        pass
+    return _recent_geo_cache["d"]
 
 
 beszel = Cached(fetch_beszel, 10)
@@ -898,7 +917,7 @@ def live():
             "plex": plex.get(), "jellyfin": jellyfin.get()}
 
 
-STATIC_FILES = {"world-110m.json": "application/json", "manifest.webmanifest": "application/manifest+json", "icon.svg": "image/svg+xml",
+STATIC_FILES = {"world-110m.json": "application/json", "us-states.json": "application/json", "manifest.webmanifest": "application/manifest+json", "icon.svg": "image/svg+xml",
                 "icon-192.png": "image/png", "icon-512.png": "image/png"}
 
 
