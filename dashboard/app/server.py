@@ -873,7 +873,11 @@ def fetch_internet():
     out.sort(key=lambda c: (-bool(c["sessions"]), -c["rateOut"], -c["lastSeen"]))
     locs = _recent_geo()
     for c in out[:6]:   # [lat, lon, place, cc] for the tailnet map's US view; None until geo.json next rebuilds (10 min)
-        c["loc"] = locs.get(c["ip"])
+        v = locs.get(c["ip"]) or []
+        c["loc"] = v[:4] if v and v[0] is not None else None
+        c["org"] = v[4] if len(v) > 4 else None
+        if len(v) > 5 and v[5] and not c["home"] and not c["sessions"]:   # cloud/hosting network: likely a bot, scanner or VPN
+            c["dc"], c["claims"], c["name"] = v[5], c["name"], f"{v[5]} server"
     return {"ok": True, "window": NET_WINDOW, "clients": out[:6], "more": max(0, len(out) - 6)}
 
 
@@ -881,7 +885,7 @@ _recent_geo_cache = {"m": None, "d": {}}
 
 
 def _recent_geo():
-    """ip -> [lat, lon, place, cc] for addresses seen in the NPM logs in the last 24 h (geo.json "recent", by vpsdash-hoststatus)."""
+    """ip -> [lat, lon, place, cc, asOrg, hosting] for addresses seen in the NPM logs in the last 24 h (geo.json "recent", by vpsdash-hoststatus)."""
     path = os.path.join(os.path.dirname(HOST_STATUS), "geo.json")
     try:
         m = os.path.getmtime(path)

@@ -557,6 +557,30 @@ def collect_tailnet(old, old_raw, now):
     return out, new_raw
 
 
+# Cloud/hosting networks: a "phone" browsing from one of these is almost always a bot, a scanner or a VPN.
+# Not listed on purpose: Cloudflare, Fastly and Akamai's CDN (AS36183), which carry iCloud Private Relay, i.e. real iPhones.
+_HOSTING = [(re.compile(rx, re.I), name) for rx, name in [
+    (r"^AMAZON", "AWS"), (r"^MICROSOFT", "Azure"), (r"^GOOGLE-CLOUD|^GOOGLE$", "Google Cloud"),
+    (r"DIGITALOCEAN", "DigitalOcean"), (r"^OVH", "OVH"), (r"HETZNER", "Hetzner"),
+    (r"LINODE|Akamai Connected Cloud", "Linode"), (r"VULTR|Constant Company|CHOOPA", "Vultr"),
+    (r"^ORACLE", "Oracle Cloud"), (r"ALIBABA|Alibaba", "Alibaba Cloud"), (r"TENCENT", "Tencent Cloud"),
+    (r"Contabo", "Contabo"), (r"Scaleway|^Online S\.a\.s", "Scaleway"), (r"LEASEWEB", "Leaseweb"),
+    (r"M247", "M247"), (r"Datacamp|CDN77", "DataCamp"), (r"COLOCROSSING", "ColoCrossing"),
+    (r"IONOS", "IONOS"), (r"Hostinger", "Hostinger"), (r"Psychz", "Psychz"), (r"Zenlayer", "Zenlayer"),
+    (r"G-Core|Gcore", "Gcore"), (r"HostRoyale", "HostRoyale"), (r"Censys", "Censys"), (r"Shodan", "Shodan"),
+    (r"1&1", "IONOS"), (r"Kamatera", "Kamatera"), (r"HOSTWINDS", "Hostwinds"), (r"HURRICANE", "Hurricane Electric"),
+    (r"IP Volume", "IP Volume"), (r"ONYPHE", "Onyphe"), (r"Modat", "Modat"), (r"Driftnet", "Driftnet"), (r"Pfcloud", "Pfcloud"),
+    (r"Tube-Hosting", "Tube-Hosting"), (r"Techoff", "Techoff"), (r"Alsycon", "Alsycon"), (r"HYONIX", "Hyonix"), (r"^ADVIN", "Advin"),
+    (r"Unmanaged Ltd", "Unmanaged"), (r"Proton66", "Proton66"), (r"NETIFACE", "Netiface"),
+]]
+
+
+def _hosting(org):
+    if not org:
+        return None
+    return next((name for rx, name in _HOSTING if rx.search(org)), None)
+
+
 def _geo_place(city, ip):
     """GeoIP of one address: {lat, lon, place, cc, acc} or None. The home IP is labelled Home, at HOME_LATLON if set."""
     home = bool(HOME_IP) and ip == HOME_IP
@@ -813,12 +837,14 @@ def collect_geo():
                 pt["ipl"].append({"ip": ip, "org": org, "cls": cls, "req": r["req"], "ssh": r["ssh"], "alerts": r["alerts"],
                                   "scen": sorted(x for x in r["scen"] if x)[:3], "banned": is_banned, "last": round(r["last"]),
                                   "home": ip == HOME_IP})
-    recent = {}   # last 24 h: ip -> [lat, lon, place, cc], for the tailnet map's US view (internet clients)
+    recent = {}   # last 24 h: ip -> [lat, lon, place, cc, asOrg, hosting provider or None], for the tailnet map (internet clients)
     for ip, r in ips.items():
         if r["req"][0]:
-            g = _geo_place(city, ip)
-            if g:
-                recent[ip] = [g["lat"], g["lon"], g["place"], g["cc"]]
+            g = _geo_place(city, ip) or {}
+            org = ((asn.get(ip) if asn else None) or {}).get("autonomous_system_organization")
+            dc = _hosting(org)
+            if g or org:
+                recent[ip] = [g.get("lat"), g.get("lon"), g.get("place"), g.get("cc"), org, dc]
     out_pts = []
     for pt in points.values():
         rank = {c: k for k, c in enumerate(_CLS_ORDER)}
