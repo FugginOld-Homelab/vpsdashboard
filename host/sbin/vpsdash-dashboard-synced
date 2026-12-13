@@ -12,7 +12,7 @@ install.sh runs it with the checkout's commit. Run it again after bringing in ch
 import datetime as dt, glob, hashlib, json, os, sys
 
 OUT = "/etc/vpsdash/sync.json"
-REPO = "FugginOld/vpsdashboard"
+REPO = "FugginOld-Homelab/vpsdashboard"
 STACK = os.environ.get("STACK_DIR", "/opt/stacks/vps-dashboard")
 FILES = [f"{STACK}/compose.yaml", f"{STACK}/app/server.py", *sorted(glob.glob(f"{STACK}/app/static/*")),
          *sorted(p for p in glob.glob("/usr/local/sbin/vpsdash-*") if not p.endswith("-fetch")),
