@@ -46,6 +46,10 @@ DOCKWATCH_URL = os.environ.get("DOCKWATCH_URL", "http://127.0.0.1:8097").rstrip(
 DOCKWATCH_TOKEN = os.environ.get("DOCKWATCH_API_TOKEN", "")   # writable by uid 65534; a root .path unit watches it
 TRAFFIC_DAYS = 14
 STATIC = os.path.join(os.path.dirname(__file__), "static")
+# Login gate for the action buttons (Update, Reboot, Check now, Dashboard code). tailscale serve deletes any
+# Tailscale-User-Login a client sends and sets it from WhoIs for user-owned devices, so only it can vouch for a login.
+# Empty = nobody may act (fail closed). Comma-separated tailnet logins, set in .env.
+ADMIN_LOGINS = {x.strip().lower() for x in os.environ.get("ADMIN_LOGINS", "").split(",") if x.strip()}
 
 
 def _req(url, headers=None, body=None, timeout=8):
@@ -357,7 +361,9 @@ def _ts_peer(p):
             "conn": conn, "rx": p.get("RxBytes") or 0, "tx": p.get("TxBytes") or 0,
             "endpoint": p.get("CurAddr") or None, "relay": p.get("Relay") or None,
             "lastHandshake": None if hs.startswith("0001") else hs,
-            "lastSeen": None if last.startswith("0001") else last, "exitNode": bool(p.get("ExitNode"))}
+            "lastSeen": None if last.startswith("0001") else last, "exitNode": bool(p.get("ExitNode")),
+            # KeyExpiry is absent when expiry is disabled for the node (and on tagged nodes)
+            "keyExpiry": p.get("KeyExpiry") or None, "expired": bool(p.get("Expired")), "tags": p.get("Tags") or []}
 
 
 def _ts_status():
@@ -990,6 +996,10 @@ def _personalize(body, page):
     return body
 
 
+def _is_admin(login):
+    return bool(login) and login.strip().lower() in ADMIN_LOGINS
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype):
         self.send_response(code)
@@ -1012,6 +1022,16 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, timeline.get(), "application/json")
         elif path == "/api/geo":
             self._send(200, geo.get(), "application/json")
+        elif path == "/api/tspolicy":   # policy text + diffs, written by vpsdash-hoststatus (tsadmin); tailnet-only like the rest
+            try:
+                with open(os.path.join(os.path.dirname(HOST_STATUS), "tspolicy.json"), "rb") as f:
+                    self._send(200, f.read(), "application/json")
+            except OSError:
+                self._send(404, b'{"error": "no policy fetched yet"}', "application/json")
+        elif path == "/api/me":
+            login = self.headers.get("Tailscale-User-Login") or None
+            self._send(200, json.dumps({"login": login, "name": self.headers.get("Tailscale-User-Name") or None,
+                                        "admin": _is_admin(login), "adminsSet": bool(ADMIN_LOGINS)}).encode(), "application/json")
         elif path == "/healthz":
             self._send(200, b"ok", "text/plain")
         elif path in ("/", "/index.html"):
@@ -1044,7 +1064,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-Dashboard-Action") != action or (site and site != "same-origin") \
                 or (origin and urllib.parse.urlsplit(origin).netloc.lower() != host.lower()):
             return self._send(403, b'{"ok": false, "error": "forbidden"}', "application/json")
-        by = self.headers.get("Tailscale-User-Login") or self.headers.get("Tailscale-User-Name") or None
+        by = self.headers.get("Tailscale-User-Login") or None
+        if not _is_admin(by):
+            msg = ("no admins are set (ADMIN_LOGINS in .env)" if not ADMIN_LOGINS else
+                   f"only dashboard admins can do this, and {by} is not one" if by else
+                   "only dashboard admins can do this: open the dashboard through Tailscale from your own device")
+            return self._send(403, json.dumps({"ok": False, "error": msg}).encode(), "application/json")
         try:   # small JSON body (only the Dashboard code buttons send one)
             n = int(self.headers.get("Content-Length") or 0)
             payload = json.loads(self.rfile.read(n)) if 0 < n <= 4096 else {}
