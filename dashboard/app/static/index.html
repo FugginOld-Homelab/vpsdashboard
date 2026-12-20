@@ -1323,7 +1323,7 @@ function tnTreeDots(before) {
   if (!hub || tnReduce.matches || !box.offsetWidth) return;
   const o = box.getBoundingClientRect(), mid = r => r.left + r.width / 2 - o.left, h0 = hub.getBoundingClientRect();
   const layer = el('svg', {class: 'tr-dots', 'aria-hidden': 'true'}, box), cells = box.querySelectorAll('.tr-cell');
-  const was = new Map(before.map(d => [d.ip + d.d + d.n, d.t]));
+  const was = new Map(before.filter(d => d.lead).map(d => [d.ip + d.d, d.t]));   // each stream's first dot sets its phase
   tnDevices().forEach((d, i) => {   // same order as the cells
     if (!d.peer?.online || !cells[i]?.querySelector('.tr-drop').offsetParent) return;   // no connectors on a phone, so no dots
     const c = cells[i].getBoundingClientRect(), y = c.top - o.top;
@@ -1333,9 +1333,9 @@ function tnTreeDots(before) {
     [['i', 'var(--s1)', 1], ['o', 'var(--s3)', -1]].forEach(([dir, fill, side]) => {
       if (!(r[dir] > 0)) return;
       const k = Math.max(1, Math.min(6, Math.round(Math.log10(r[dir] + 1))));
-      for (let j = 0; j < k; j++) { const n = j + '/' + k;
-        tnDots.push({ip: d.ip, d: dir, side, n, t: was.get(d.ip + dir + n) ?? j / k, v: (30 + 18 * Math.log10(r[dir] + 10)) / len,
-          el: el('circle', {r: 2.6, fill}, layer)}); }
+      const phase = was.get(d.ip + dir) ?? 0;   // evenly spaced even when the rate changes how many there are
+      for (let j = 0; j < k; j++) tnDots.push({ip: d.ip, d: dir, side, lead: !j, t: (phase + j / k) % 1, v: (30 + 18 * Math.log10(r[dir] + 10)) / len,
+        el: el('circle', {r: 2.6, fill}, layer)});
     });
   });
   tnPlace(0); tnAnimate();
