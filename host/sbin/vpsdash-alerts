@@ -154,6 +154,37 @@ def checks(live):
         n = len(gh["newer"])
         add(f"repo:{gh.get('latest')}", "Dashboard repo has updates", f"{n} commit{'s' if n > 1 else ''} on GitHub not on this server yet: "
             + "; ".join(c["message"] for c in gh["newer"][:3]), need=1, prio=2, resolvable=False)
+    # Tailscale node keys (keep in step with hostAlerts() in index.html). No KeyExpiry = expiry disabled.
+    ts = live.get("tailscale") or {}
+    ta = hs.get("tsAdmin") or {}
+    # the admin API sees every device; without it, fall back to the peers this VPS sees
+    keyed = [{"name": d.get("name"), "keyExpiry": d.get("expires"), "expired": False} for d in ta["devices"]] if ta.get("devices") \
+        else (ts.get("peers") or []) if ts.get("ok") else []
+    for p in keyed:
+        left = None
+        if p.get("keyExpiry"):
+            try:
+                left = (dt.datetime.fromisoformat(p["keyExpiry"].replace("Z", "+00:00")).timestamp() - now) / 86400
+            except ValueError:
+                pass
+        if p.get("expired") or (left is not None and left <= 0):
+            add(f"tskey:{p.get('name')}", f"Tailscale key expired: {p.get('name')}",
+                f"{p.get('name')} is cut off from the tailnet until it is re-authenticated (or key expiry is disabled for it in the admin console).", need=1, prio=4)
+        elif left is not None and left < 14:
+            add(f"tskey:{p.get('name')}", f"Tailscale key expires soon: {p.get('name')}",
+                f"The node key of {p.get('name')} expires in {max(0, int(left))} day(s). Re-authenticate it, or disable key expiry for it in the admin console.", need=1)
+    # Tailscale admin API (keep in step with hostAlerts() / renderTsAdmin() in index.html)
+    for d in ta.get("devices") or []:
+        if not d.get("authorized", True):
+            add(f"tsauth:{d.get('id')}", f"Tailnet device waiting for approval: {d.get('name')}",
+                f"{d.get('name')} ({d.get('os')}, {d.get('user') or ' '.join(d.get('tags') or [])}) asked to join. Approve or remove it in the admin console.", need=1, prio=4)
+    for e in ta.get("events") or []:
+        if now - e["t"] < 86400 and e.get("kind") == "joined":
+            add(f"tsjoin:{e.get('id')}", f"New device on the tailnet: {e.get('name')}", f"{e.get('detail') or ''}. If you didn't add it, remove it in the admin console.", need=1, prio=4, resolvable=False)
+        elif now - e["t"] < 86400 and e.get("kind") == "policy":
+            add(f"tspolicy:{e.get('hash')}", "Tailnet policy file changed", f"{e.get('detail')}. The diff is on the dashboard (Traffic & network, Tailnet devices & policy).", need=1, prio=3, resolvable=False)
+    if ta.get("configured") and not ta.get("ok"):
+        add("tsadmin:error", "Tailscale API check failing", str(ta.get("error")), need=30)
     bw = live.get("bandwidth") or {}
     if bw.get("ok") and bw.get("capBytes") and (bw.get("projected") or 0) > bw["capBytes"] * 0.8:
         add("bandwidth", "Bandwidth cap warning", f"Projected to reach {round(bw['projected'] / bw['capBytes'] * 100)}% of the monthly cap.", need=1, prio=4)

@@ -73,6 +73,9 @@ main { max-width: 1320px; margin: 0 auto; padding: 20px max(16px, env(safe-area-
 .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
 .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
 .status.good { --c: var(--good); } .status.warn { --c: var(--warning); } .status.bad { --c: var(--critical); } .status.off { --c: var(--axis); }
+.warn-text { color: var(--warning); }
+.ta-pre { max-height: 420px; overflow: auto; margin: 6px 0 0; padding: 8px; border: 1px solid var(--border); border-radius: 6px; white-space: pre; font-size: 12px; line-height: 1.45; }
+.ta-pre .add { color: var(--good); } .ta-pre .del { color: var(--critical); } .ta-pre .hunk { color: var(--ink-2); }
 .banner .status { white-space: normal; }
 .legend { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
 .legend button { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 8px; }
@@ -544,6 +547,11 @@ button.small { font-size: 12px; padding: 2px 8px; font-weight: 500; flex: none; 
         <tbody></tbody>
       </table></div>
     </div>
+    <div data-card="tsadmin" class="card c12 live">
+      <h2>Tailnet devices &amp; policy <span class="src">Tailscale API · 10 min</span></h2>
+      <p class="sub" id="taSub">Every device on the tailnet as the admin console sees it, including offline ones and those this VPS has no grant to, and the policy file with its change history. Read-only.</p>
+      <div id="tsadmin"><div class="empty">Waiting for host status…</div></div>
+    </div>
     <div data-card="timeline" class="card c12 live">
       <h2>Activity <span class="src">host · 2 min</span></h2>
       <p class="sub" id="tlSub">What changed and when over the last 7 days: updates, container updates and crashes, reboots, SSH logins, CrowdSec bans (in 6-hour blocks), backups and push alerts.</p>
@@ -711,6 +719,20 @@ function hbar(svg, rows, unit, digits = 0) {
 
 // ---------- Live data ----------
 let LIVE = null, host = null;
+// Who is looking (api/me, from tailscale serve's Tailscale-User-Login). The backend refuses actions from non-admins;
+// gate() only greys the buttons out so a viewer sees why.
+let ME = null;
+function gate(b) {
+  if (ME && !ME.admin) { b.disabled = true;
+    b.title = !ME.adminsSet ? 'No dashboard admins are set (ADMIN_LOGINS)' : ME.login ? `Only dashboard admins can do this (signed in as ${ME.login})` : 'Only dashboard admins can do this: open the dashboard through Tailscale from your own device'; }
+  return b;
+}
+// Tailscale node key expiry: days left, or null when expiry is disabled for the node
+const keyDays = p => p.keyExpiry ? (Date.parse(p.keyExpiry) - Date.now()) / 86400e3 : null;
+function keyList() { const ta = LIVE?.host?.tsAdmin;
+  if (ta?.devices) return ta.devices.map(d => ({name: d.name, keyExpiry: d.expires, expired: !!d.expires && Date.parse(d.expires) <= Date.now()}));
+  const ts = LIVE?.tailscale; return ts?.ok ? ts.peers : []; }
+const keyText = p => { const d = keyDays(p); return p.expired || (d != null && d <= 0) ? 'expired' : d == null ? null : d < 1 ? 'expires today' : `expires in ${Math.floor(d)} day${Math.floor(d) === 1 ? '' : 's'}`; };
 const ctrByName = () => { const m = {}; (host?.containers || []).forEach(c => { if (c && c.n) m[c.n] = c; }); return m; };
 const netOf = c => { if (!c) return null; if (Array.isArray(c.b)) return (c.b[0] + c.b[1]) / 1048576;
   return (c.ns != null || c.nr != null) ? (num(c.ns) || 0) + (num(c.nr) || 0) : null; };
@@ -965,7 +987,10 @@ function renderPeers() {
   if (!ts?.ok) { msgRow(ts ? ts.error : 'Waiting for Tailscale…'); return; }
   const on = ts.peers.filter(p => p.online).length;
   setText('#peersSub', `${ts.tailnet || 'tailnet'} · ${on} of ${ts.peers.length} peers online` + (ts.magicDNS ? ' · MagicDNS on' : '') +
-    (ts.state && ts.state !== 'Running' ? ` · this VPS: ${ts.state}` : '') + '. Traffic is counted since tailscaled last started on this VPS.');
+    (ts.state && ts.state !== 'Running' ? ` · this VPS: ${ts.state}` : '') +
+    (() => { const k = ts.peers.filter(p => p.keyExpiry || p.expired); if (!k.length) return ' · key expiry off on every device';
+      const n = k.sort((a, b) => Date.parse(a.keyExpiry || 0) - Date.parse(b.keyExpiry || 0))[0];
+      return ` · key expiry on for ${k.length} of ${ts.peers.length}, next: ${n.name} ${keyText(n)}`; })() + '. Traffic is counted since tailscaled last started on this VPS.');
   if (!ts.peers.length) { msgRow('No other devices on the tailnet'); return; }
   ts.peers.forEach(p => {
     const tr = document.createElement('tr');
@@ -977,7 +1002,8 @@ function renderPeers() {
     td(p.ip, 'mono'); td(p.os || '—');
     const conn = !p.online ? (p.lastSeen ? 'offline · seen ' + new Date(p.lastSeen).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : 'offline')
       : p.conn === 'idle' ? 'online · idle' : p.conn;
-    td(conn + (p.exitNode ? ' · exit node' : ''));
+    const kd = keyDays(p), kt = (p.expired || (kd != null && kd < 30)) && keyText(p);
+    td(conn + (p.exitNode ? ' · exit node' : '') + (kt ? ' · key ' + kt : ''), kt && (p.expired || kd < 14) ? 'warn-text' : null);
     td(bytes(p.rx), null, true); td(bytes(p.tx), null, true);
     tr.dataset.ip = p.ip; if (p.ip === tnSel) tr.classList.add('sel');
     tr.title = 'Show on the tailnet map'; tr.onclick = () => tnSelect(p.ip, true);
@@ -1212,6 +1238,7 @@ function tnRenderPanel(panel, ts, totals) {
   row('OS', p.os || '—');
   row('Path', !p.online ? (p.lastSeen ? 'last seen ' + ago(p.lastSeen) : 'offline') : p.conn === 'direct' ? 'direct · ' + (p.endpoint || '') : p.conn === 'idle' ? 'idle (no recent traffic)' : 'via DERP relay ' + (p.relay || ''));
   if (p.online && p.lastHandshake) row('Handshake', ago(p.lastHandshake));
+  row('Node key', p.expired ? 'EXPIRED: re-authenticate the device' : p.keyExpiry ? `${keyText(p)} (${whenShort(p.keyExpiry)})` : 'expiry disabled');
   const gl = LIVE?.host?.tailnet?.geo?.peers?.[p.ip];
   row('Location', !gl ? 'unknown (no public address seen)' : gl.home ? 'Home' + (gl.src === 'last known' ? ' · last known' : '')
     : `${gl.place} · GeoIP of ${gl.ip}${gl.acc ? `, about ±${gl.acc} km` : ''}` + (gl.src === 'last known' ? ' · last known' : gl.src === 'advertised' ? ' · advertised address' : ''));
@@ -1579,7 +1606,7 @@ function renderMaint() {
 }
 
 // ---------- Activity timeline (api/timeline, rebuilt by the host collector every 2 min) ----------
-const TL_CATS = [['update', 'Updates'], ['container', 'Containers'], ['system', 'Reboots'], ['login', 'Logins'], ['security', 'CrowdSec'], ['backup', 'Backups'], ['alert', 'Push alerts']];
+const TL_CATS = [['update', 'Updates'], ['container', 'Containers'], ['system', 'Reboots'], ['login', 'Logins'], ['security', 'CrowdSec'], ['backup', 'Backups'], ['alert', 'Push alerts'], ['tailnet', 'Tailnet']];
 let TL = null, tlOff = new Set(JSON.parse(localStorage.getItem('tlOff') || '[]')), tlProblems = false;
 async function tlLoad() {
   try { const r = await fetch('api/timeline', {cache: 'no-store'}); if (r.ok) { TL = await r.json(); renderTimeline(); } } catch (_) {}
@@ -1704,7 +1731,7 @@ function renderRepoSync(box) {
     const d = h('details', null, h('summary', {text: 'Local work to copy to the repo'}));
     pend.forEach(p => { const b = h('button', {type: 'button', class: 'small', text: 'In repo now', title: 'Take this off the list: it has been ported to the repo'});
       b.onclick = () => dashAction('clear', p, `Take "${p}" off the "Not in repo yet" list?\n\nDo this once the feature is in the GitHub repo.`, b);
-      d.append(h('div', {class: 'row'}, h('span', {text: p}), HS().dashUpdate?.available ? b : h('span', {class: 'muted', text: 'feature'}))); });
+      d.append(h('div', {class: 'row'}, h('span', {text: p}), HS().dashUpdate?.available ? gate(b) : h('span', {class: 'muted', text: 'feature'}))); });
     loc.forEach(p => d.append(h('div', {class: 'row'}, h('span', {class: 'mono', text: p.replace(/^\/(opt\/stacks\/vps-dashboard|usr\/local\/sbin|etc\/systemd\/system)\//, '')}), h('span', {class: 'muted', text: 'changed'}))));
     d.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'A feature ported to the repo: press "In repo now" (or answer y when the updater asks).'}));
     box.append(d);
@@ -1734,8 +1761,8 @@ function renderDashUpdate(box, nNewer) {
   else {
     if (nNewer) { const b = h('button', {text: `Update dashboard (${nNewer} commit${nNewer > 1 ? 's' : ''})`});
       b.onclick = () => dashAction('update', null, `Bring ${nNewer} new commit${nNewer > 1 ? 's' : ''} from GitHub into this dashboard now?\n\nEach changed file is merged with this server's customisations. The dashboard restarts (this page reconnects), and if it isn't healthy within 90 s the old files are put back. If a file changed both here and in the repo, nothing is changed and you get to choose.`, b);
-      row.append(b); }
-    const c = h('button', {text: 'Check GitHub now', class: nNewer ? 'small' : ''});
+      row.append(gate(b)); }
+    const c = gate(h('button', {text: 'Check GitHub now', class: nNewer ? 'small' : ''}));
     c.onclick = () => dashAction('check', null, null, c);
     row.append(c);
   }
@@ -1748,7 +1775,7 @@ function renderDashUpdate(box, nNewer) {
     (u.conflicts || []).forEach(f => d.append(h('div', {class: 'row'}, h('span', {class: 'mono', text: f.replace(/^\/(opt\/stacks\/vps-dashboard|usr\/local\/sbin|etc\/systemd\/system)\//, '')}), h('span', {class: 'muted', text: 'conflict'}))));
     const k = h('button', {text: 'Keep this server\'s version and update the rest'});
     k.onclick = () => dashAction('keep-local', null, 'Keep this server\'s version of the conflicting files?\n\nRight when these commits were ported FROM this server (it already has them). Otherwise the repo\'s changes to those files are skipped: then merge them by hand over SSH instead (copies with <<<<<<< marks are in /var/lib/vpsdash-update/dashboard-update-conflicts-*).', k);
-    d.append(h('div', {class: 'upd'}, k));
+    d.append(h('div', {class: 'upd'}, gate(k)));
     box.append(d);
   } else if (u.state === 'error' && u.mode !== 'clear') krow(box, 'Last update', `${when} · ${u.message}${by}`, 'bad');
   else if (u.state === 'ok' && (u.mode === 'update' || u.mode === 'keep-local') && Date.now() / 1000 - u.finishedAt < 86400)
@@ -1773,7 +1800,7 @@ function renderCheckNow(box, d) {
         if (!res.ok) { alert('Check not started: ' + (j.error || res.status)); b.disabled = false; return; }
         dwPending = Date.now(); poll();
       } catch (e) { alert('Check not started: ' + e); b.disabled = false; } };
-    row.append(b, h('span', {class: 'muted', text: 'updates anything stale now, without waiting for the schedule'})); }
+    row.append(gate(b), h('span', {class: 'muted', text: 'updates anything stale now, without waiting for the schedule'})); }
   box.append(row);
   if (r.state === 'error') krow(box, 'Check now', `failed ${ago(r.finishedAt)}: ${r.message}`, 'warn');
   else if (r.state === 'ok') krow(box, 'Check now', `finished ${ago(r.finishedAt)} (took ${r.finishedAt - r.startedAt < 90 ? Math.max(1, Math.round(r.finishedAt - r.startedAt)) + ' s' : dur(r.finishedAt - r.startedAt)})${r.requestedBy ? ' · by ' + r.requestedBy : ''}`);
@@ -1800,7 +1827,7 @@ function renderReboot(box, needed) {
         if (!res.ok) { alert('Reboot not started: ' + (d.error || res.status)); b.disabled = false; return; }
         rebootPending = Date.now(); poll();
       } catch (e) { alert('Reboot not started: ' + e); b.disabled = false; } };
-    row.append(b, h('span', {class: 'muted', text: updating ? 'after the update finishes' : 'offline for about a minute'}));
+    row.append(gate(b), h('span', {class: 'muted', text: updating ? 'after the update finishes' : 'offline for about a minute'}));
   }
   if (row.childNodes.length) box.append(row);
   if (r.state === 'refused' && fresh) krow(box, 'Reboot request', r.message, 'warn');
@@ -1829,7 +1856,7 @@ function renderUpdate(box, up) {
         if (!r.ok) { alert('Update not started: ' + (d.error || r.status)); b.disabled = false; return; }
         updPending = Date.now(); poll();
       } catch (e) { alert('Update not started: ' + e); b.disabled = false; } };
-    row.append(b, h('span', {class: 'muted', text: 'runs apt-get upgrade · no reboot'}));
+    row.append(gate(b), h('span', {class: 'muted', text: 'runs apt-get upgrade · no reboot'}));
   }
   if (row.childNodes.length) box.append(row);
   if (u.state === 'ok' || u.state === 'error') {
@@ -1920,6 +1947,80 @@ function renderNetaudit() {
       h('td', {class: 'mono', text: p.expected.length ? p.expected.join(', ') : 'none'}), ans)); });
   t.append(tb); box.append(h('div', {class: 'scroll'}, t));
   box.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'Expected ports: /etc/vpsdash-netaudit/expected.json. Run now: systemctl start vpsdash-netaudit'}));
+}
+
+// Tailnet devices & policy (Tailscale admin API via vpsdash-hoststatus; read-only)
+let taKey = '', taPolicy = null;
+const taOpen = new Set();
+function taDetails(id, summary, fill) {
+  const d = h('details', taOpen.has(id) ? {open: ''} : null, h('summary', {text: summary}));
+  let done = false; const go = () => { if (d.open && !done) { done = true; fill(d); } };
+  d.addEventListener('toggle', () => { d.open ? taOpen.add(id) : taOpen.delete(id); go(); }); requestAnimationFrame(go);
+  return d;
+}
+function diffPre(lines) { const pre = h('pre', {class: 'ta-pre'});
+  lines.forEach(l => pre.append(h('span', {class: l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : '', text: l + '\n'})));
+  return pre; }
+async function taLoadPolicy(hash) {
+  if (taPolicy?.current?.hash === hash) return taPolicy;
+  const r = await fetch('api/tspolicy', {cache: 'no-store'}); if (!r.ok) throw new Error('HTTP ' + r.status);
+  return taPolicy = await r.json(); }
+function renderTsAdmin() {
+  const box = $('#tsadmin'); if (!box) return; const hs = HS();
+  if (!hs) { emptyBox(box, 'Waiting for host status…'); return; }
+  const a = hs.tsAdmin || {};
+  const key = JSON.stringify([a.checkedAt, a.error, a.ok, Math.floor(Date.now() / 600e3)]); if (key === taKey && box.childNodes.length) return; taKey = key;
+  box.replaceChildren();
+  if (!a.configured) {
+    box.append(h('div', {class: 'empty', text: 'Not set up yet: needs a read-only Tailscale OAuth client.'}),
+      h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'Admin console → Settings → OAuth clients → Generate, scopes Devices: Core (read) and Policy File (read). Put TS_OAUTH_CLIENT_ID and TS_OAUTH_CLIENT_SECRET in /etc/vpsdash-tsapi/env (root, 0600); the next minute picks it up.'}));
+    return; }
+  if (!a.ok) krow(box, 'Last check', `failed: ${a.error}` + (a.checkedAt ? ` · showing data from ${ago(a.checkedAt)}` : ''), 'bad');
+  const ds = a.devices || [], now = Date.now();
+  if (ds.length) {
+    const conn = ds.filter(d => d.connected).length, upd = ds.filter(d => d.updateAvailable).length, pend = ds.filter(d => !d.authorized).length;
+    const keyOn = ds.filter(d => d.expires);
+    setText('#taSub', `${ds.length} devices · ${conn} connected to Tailscale` + (upd ? ` · ${upd} with a client update` : '') + (pend ? ` · ${pend} waiting for approval` : '') +
+      ` · key expiry ${keyOn.length ? `on for ${keyOn.length}` : 'off on every device'}` + (a.ok ? ` · checked ${ago(a.checkedAt)}` : '') + '. Read-only.');
+    const recent = new Map((a.events || []).filter(e => e.kind === 'joined' && now / 1000 - e.t < 7 * 86400).map(e => [e.id, e.t]));
+    const t = h('table'); t.append(h('thead', null, h('tr', null, ...['Device', 'Owner', 'OS · client', 'Last seen', 'Node key', 'Notes'].map(x => h('th', {text: x})))));
+    const tb = h('tbody');
+    ds.forEach(d => {
+      const notes = h('td');
+      const tag = (txt, cls, tip) => { const s = h('span', {class: cls ? 'status ' + cls : 'tag', text: txt}); if (tip) s.title = tip; notes.append(s, ' '); };
+      if (!d.authorized) tag('needs approval', 'bad', 'Approve or remove it in the admin console');
+      if (recent.has(d.id)) tag('new · ' + ago(recent.get(d.id)), 'warn', 'Joined the tailnet in the last 7 days');
+      if (d.external) tag('shared in', null, 'A device shared into this tailnet from another one');
+      if (d.exitNode) tag('exit node');
+      if (d.routes.length) tag('routes ' + d.routes.join(', '));
+      if (d.routesPending.length) tag('routes waiting: ' + d.routesPending.join(', '), 'warn', 'Advertised but not approved in the admin console');
+      if (d.blocksIncoming) tag('shields up', null, 'Blocks incoming connections');
+      const kd = d.expires ? (Date.parse(d.expires) - now) / 86400e3 : null;
+      const keyCell = h('td', {text: d.expires ? keyText({keyExpiry: d.expires}) : 'expiry disabled'});
+      if (kd != null && kd < 14) keyCell.className = 'warn-text';
+      const ver = h('td', null, d.os || '—', h('div', {class: 'muted mono', style: 'font-size:11px', text: (d.version || '') + (d.updateAvailable ? ' · update available' : '')}));
+      if (d.updateAvailable) ver.lastChild.style.color = 'var(--warning)';
+      tb.append(h('tr', null,
+        h('td', null, h('span', {class: 'status ' + (d.connected ? 'good' : 'off'), text: d.name}), h('div', {class: 'muted mono', style: 'font-size:11px', text: d.ip || ''})),
+        h('td', {text: d.user || d.tags.join(' ') || '—'}), ver,
+        h('td', {text: d.connected ? 'now' : d.lastSeen ? ago(d.lastSeen) : '—', title: d.created ? 'added ' + whenShort(d.created) : ''}),
+        keyCell, notes)); });
+    t.append(tb); box.append(h('div', {class: 'scroll'}, t));
+  }
+  const p = a.policy || {};
+  if (!p.ok) { krow(box, 'Policy file', p.error || 'not fetched yet', p.error ? 'bad' : null); return; }
+  const vs = p.versions || [], changes = vs.filter(v => !v.first);
+  krow(box, 'Policy file', `${p.lines} lines · ` + (changes.length ? `last changed ${whenShort(p.changedAt * 1000)} (${ago(p.changedAt)})` : `unchanged since this card started watching it ${ago(vs[vs.length - 1]?.t)}`) + ` · ${p.hash}`,
+    changes.length && now / 1000 - p.changedAt < 86400 ? 'warn' : null);
+  box.append(taDetails('policy', 'Current policy file', d => {
+    const pre = h('pre', {class: 'ta-pre', text: 'Loading…'}); d.append(pre);
+    taLoadPolicy(p.hash).then(j => { pre.textContent = j.current?.text || ''; }).catch(e => { pre.textContent = 'Could not load: ' + e.message; }); }));
+  if (changes.length) box.append(taDetails('changes', `Changes (${changes.length} seen, newest first)`, d => {
+    taLoadPolicy(p.hash).then(j => { (j.versions || []).filter(v => !v.first).forEach(v => {
+        const inner = taDetails('v' + v.hash, `${whenShort(v.t * 1000)} · +${v.added} / -${v.removed} lines · ${v.hash}`, dd => dd.append(diffPre(v.diff || [])));
+        inner.style.marginLeft = '12px'; d.append(inner); }); })
+      .catch(e => d.append(h('div', {class: 'muted', text: 'Could not load: ' + e.message}))); }));
+  box.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'Changes are noticed within 10 minutes; the last 20 versions are kept. Edit the policy in the admin console. Run now: vpsdash-hoststatus --tsadmin'}));
 }
 
 function peerName(ip) { const ts = LIVE?.tailscale; if (!ts?.ok) return null;
@@ -2075,10 +2176,10 @@ const DEFAULT_LAYOUT = {
   tabs: {
     status: ['monitors', 'nowplaying', 'backup', 'bandwidth', 'timeline'],
     security: ['geomap', 'prot', 'ssh', 'banlist', 'exposure', 'netaudit', 'pqcheck', 'banscen'],
-    traffic: ['requests', 'scanner', 'errors', 'topology', 'tailnet', 'peers'],
+    traffic: ['requests', 'scanner', 'errors', 'topology', 'tailnet', 'peers', 'tsadmin'],
     system: ['cpu', 'mem', 'disk', 'services', 'memctr', 'maint', 'dockwatch', 'dockerdisk'],
   }};
-const SPAN = {dockerdisk: 6, timeline: 12, geomap: 12, exposure: 6, netaudit: 6, pqcheck: 6, monitors: 4, nowplaying: 4, backup: 4, bandwidth: 12, prot: 4, ssh: 4, banlist: 4, banscen: 12,
+const SPAN = {tsadmin: 12, dockerdisk: 6, timeline: 12, geomap: 12, exposure: 6, netaudit: 6, pqcheck: 6, monitors: 4, nowplaying: 4, backup: 4, bandwidth: 12, prot: 4, ssh: 4, banlist: 4, banscen: 12,
   requests: 8, scanner: 4, errors: 5, topology: 7, tailnet: 12, peers: 12, cpu: 4, mem: 4, disk: 4, services: 8, memctr: 4, maint: 6, dockwatch: 6};
 const CARDS = {}; document.querySelectorAll('#root .card[data-card]').forEach(c => { CARDS[c.dataset.card] = c; });
 const isKpi = id => id.startsWith('t-');
@@ -2190,7 +2291,7 @@ function updateBadges() {
 
 // ---------- Polling ----------
 function renderLive() { renderTiles(); renderHistory(); renderMem(); renderMonitors(); renderServices(); renderDetail(); renderTraffic(); renderCrowdsec(); renderPeers(); renderTailnet(); renderBackup();
-  renderMaint(); renderProt(); renderExposure(); renderPqcheck(); renderNetaudit(); renderSsh(); renderGeo(); renderErrors(); renderDockwatch(); renderDockerDisk(); renderBandwidth(); renderNowPlaying(); renderTopology();
+  renderMaint(); renderProt(); renderExposure(); renderPqcheck(); renderNetaudit(); renderSsh(); renderGeo(); renderErrors(); renderDockwatch(); renderDockerDisk(); renderTsAdmin(); renderBandwidth(); renderNowPlaying(); renderTopology();
   if (typeof updateBadges === 'function') updateBadges(); }
 const renderAll = renderLive;
 function setSrc(sel, part, label) {
@@ -2228,6 +2329,12 @@ function hostAlerts() {
     .forEach(r => out.push(`Post-quantum check: ${r.protocol} ${r.host}:${r.port} negotiates ${r.negotiated || r.status} (${r.status})`));
   else if (pq.checkedAt || pq.error) out.push('Post-quantum check failed: ' + pq.error);
   if (pq.ok && Date.now() / 1000 - pq.checkedAt > 8 * 86400) out.push(`Post-quantum check last ran ${ago(pq.checkedAt)}`);
+  keyList().forEach(p => { const d = keyDays(p);   // keep in step with tskey:* in vpsdash-alerts
+    if (p.expired || (d != null && d <= 0)) out.push(`Tailscale key for ${p.name} has expired: it is cut off until re-authenticated`);
+    else if (d != null && d < 14) out.push(`Tailscale key for ${p.name} ${keyText(p)}`); });
+  const ta = hs.tsAdmin || {};   // keep in step with tsauth:* / tsadmin:error in vpsdash-alerts
+  (ta.devices || []).filter(d => !d.authorized).forEach(d => out.push(`Tailnet device ${d.name} is waiting for approval in the admin console`));
+  if (ta.configured && !ta.ok && Date.now() / 1000 - (ta.checkedAt || 0) > 1800) out.push('Tailscale API check failed: ' + ta.error);
   const bw = LIVE?.bandwidth;
   if (bw?.ok && bw.capBytes && bw.projected > bw.capBytes * 0.8) out.push(`Bandwidth is projected to reach ${Math.round(bw.projected / bw.capBytes * 100)}% of the monthly cap`);
   return out;
@@ -2284,7 +2391,8 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderAll)
 let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(renderAll, 120); });
 
 showTab((location.hash.slice(1) in PANELS && location.hash.slice(1)) || (() => { try { return localStorage.getItem('tab'); } catch (_) { return null; } })() || 'status');
-poll(); schedule();
+async function loadMe() { try { const r = await fetch('api/me', {cache: 'no-store'}); if (r.ok) { ME = await r.json(); renderAll(); } } catch (_) {} }
+poll(); schedule(); loadMe();
 </script>
 </body>
 </html>

@@ -16,7 +16,8 @@ installed as an app (PWA, needs HTTPS).
 | Monitors | [Uptime Kuma](https://uptime.kuma.pet) `/metrics` | API key |
 | Requests by host, internet clients, scanners | Nginx Proxy Manager access logs (mounted read-only) | NPM data dir |
 | Bans, alerts | CrowdSec LAPI | `cscli bouncers add vps-dashboard` |
-| Tailnet map, peers, per-service traffic, latency | Tailscale LocalAPI socket (read-only GET) + `tsacct` nft counters | Tailscale |
+| Tailnet map, peers, per-service traffic, latency, node key expiry | Tailscale LocalAPI socket (read-only GET) + `tsacct` nft counters | Tailscale |
+| Tailnet devices & policy: every device as the admin console sees it (owner, client version and updates, last seen, key expiry, approval, routes) and the policy file with a diff per change | Tailscale API (read-only OAuth client), in the collector every 10 min → `status.json` + `tspolicy.json` | `/etc/vpsdash-tsapi/env`, see below |
 | Now playing | Plex `/status/sessions`, Jellyfin `/Sessions` | token / API key |
 | Maintenance, reboot-required, apt, unattended-upgrades, SSH logins, public exposure check, Dockwatch, post-quantum check | `vpsdash-hoststatus` (root, every minute) → `/var/lib/vpsdash-hoststatus/status.json` | installed by `install.sh` |
 | Where traffic comes from (world map) | same collector, every 10 min → `geo.json` | `python3-maxminddb` + CrowdSec's GeoLite2 DBs |
@@ -84,8 +85,45 @@ unit `vpsdash-upgrade.path` sees it and starts the fixed job `vpsdash-upgrade`, 
 contents apart from the `Tailscale-User-Login` of whoever clicked. Status: `/var/lib/vpsdash-hoststatus/upgrade.json`,
 full output: `/var/log/vpsdash-upgrade.log` (root only).
 
-The dashboard has no login of its own: **anyone who can open it can press the button**, so limit who
-reaches it with your tailnet policy. Without `--update-button` the button stays hidden.
+Only the logins in `ADMIN_LOGINS` can press it (see [Who can press the buttons](#who-can-press-the-buttons)).
+Without `--update-button` the button stays hidden.
+
+### Who can press the buttons
+
+The dashboard has no password. Every action (`POST /api/update`, `/api/reboot`, `/api/dockwatch`,
+`/api/dashupdate`) is refused with 403 unless the request's `Tailscale-User-Login` is listed in
+`ADMIN_LOGINS` in `.env` (comma-separated). `tailscale serve` deletes any `Tailscale-User-Login` a
+client sends and sets it from its own WhoIs, and only for devices owned by a user, so:
+
+- tagged devices, `curl` on the server and SSH tunnels to `127.0.0.1:8095` can look but not act;
+- an empty `ADMIN_LOGINS` means nobody can act (it fails closed). **After updating from an older
+  version, add your login there and run `docker compose up -d`, or the buttons stay greyed out;**
+- only a process on the server itself could forge the header, since the dashboard binds to
+  `127.0.0.1`.
+
+`GET /api/me` says who you are and whether you're an admin; the page greys the buttons out for
+everyone else, with a tooltip saying why. Everyone the tailnet lets in can still read every card.
+
+### Tailnet devices & policy (optional)
+
+A read-only card (Traffic & network tab) from the Tailscale API: every device on the tailnet,
+including offline ones and ones this server has no grant to, with owner or tags, OS, client version
+and whether an update is available, last seen, key expiry, approval state, exit node and routes
+(including routes waiting for approval), plus the policy file and a diff for every change it notices
+(the last 20 versions are kept).
+
+1. Admin console → Settings → OAuth clients → **Generate**, with only **Devices: Core → Read** and
+   **Policy File → Read**.
+2. `install -d -m 700 /etc/vpsdash-tsapi && install -m 600 host/etc/tsapi.env.example /etc/vpsdash-tsapi/env`,
+   then fill in the ID and secret.
+
+The collector picks it up within a minute (`vpsdash-hoststatus --tsadmin` forces a run). The secret
+stays in that root-only file; the container only sees the result. Everyone who can open the
+dashboard can read the policy text (`/api/tspolicy`). The first run only records what exists; after
+that, a new device, a removed device and a policy change go to the Activity timeline, and with
+`--alerts` you get a push for a new device, a device waiting for approval, a policy change, and the
+API check failing for 30 minutes. Node key expiry alerts (under 14 days, or expired) use this
+device list when it's set up, otherwise the peers the server sees itself.
 
 ### Reboot button (optional)
 
@@ -104,8 +142,9 @@ talk to localhost). It reads the dashboard's own `/api/live` and sends the same 
 banner shows to [ntfy](https://ntfy.sh): data sources down, firewall or CrowdSec bouncer problems,
 unexpected public ports, tailnet grant drift, stopped key units, a failing post-quantum check,
 failing containers, disk over 85 %, the bandwidth cap, Uptime Kuma monitors down or certificates
-under 14 days, backup or restore-test problems, new commits in this repo, and the dashboard itself
-being unreachable. One message per problem,
+under 14 days, backup or restore-test problems, new commits in this repo, Tailscale node keys
+expiring within 14 days, tailnet devices joining or waiting for approval, policy file changes, and
+the dashboard itself being unreachable. One message per problem,
 a reminder every 24 h, "Resolved" after two clean runs, at most 8 messages per run. SSH logins from
 outside the tailnet alert immediately at top priority. Set it up with `extras/ntfy/README.md`
 (private ntfy server reachable only over the tailnet), then put the token in
@@ -187,8 +226,8 @@ dashboard (N commits)** when GitHub has newer commits, **Check GitHub now**, and
 asks the backend to drop a request in `/var/lib/vpsdash-actions`, and the root unit
 `vpsdash-dashupdate.path` runs `vpsdash-dashboard-update --yes`. Status in
 `/var/lib/vpsdash-hoststatus/dashupdate.json`, full output in `/var/log/vpsdash-dashupdate.log`.
-Anyone who can open the dashboard can press it, and it runs whatever is on your repo's `main` as
-root, so only use it with a repo you control.
+Only `ADMIN_LOGINS` can press it, and it runs whatever is on your repo's `main` as root, so only use
+it with a repo you control.
 
 ### Host firewall (optional, careful)
 
@@ -227,6 +266,7 @@ host/
                       -restore-test, -dashboard-synced, -dashboard-update, -dashupdate
   systemd/            their units/timers/paths, tsacct.service, hostfw.service
   etc/                nftables-tsacct.nft (counters only), nftables-hostfw.nft, config examples
+                      (tsapi.env.example: Tailscale API for the devices & policy card)
 extras/ntfy/          private ntfy server for push alerts
 install.sh
 ```

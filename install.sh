@@ -128,6 +128,8 @@ if git rev-parse HEAD >/dev/null 2>&1; then
 fi
 systemctl start vpsdash-hoststatus.service || true
 
+grep -q '^ADMIN_LOGINS=[^[:space:]]' "$STACK/.env" 2>/dev/null ||
+  echo "note: ADMIN_LOGINS is empty in $STACK/.env, so nobody can use the action buttons (README: Who can press the buttons)"
 echo "== starting container"
 (cd "$STACK" && docker compose up -d)
 
@@ -136,6 +138,9 @@ cat <<EOF
 Done. Next:
   1. Fill in $STACK/.env and $STACK/services.json, then: cd $STACK && docker compose up -d
   2. Edit /etc/vpsdash/vpsdash.env (home IP, map marker)
-  3. Publish on the tailnet only:  tailscale serve --bg --http=8095 http://127.0.0.1:8095
+  3. Set ADMIN_LOGINS in $STACK/.env to your Tailscale login, so you can use the buttons
+  4. Optional, Tailnet devices & policy card: install -m 600 host/etc/tsapi.env.example /etc/vpsdash-tsapi/env
+     (after install -d -m 700 /etc/vpsdash-tsapi) and add a read-only OAuth client
+  5. Publish on the tailnet only:  tailscale serve --bg --http=8095 http://127.0.0.1:8095
      (HTTPS for installing as a phone app: tailscale serve --bg --https=8443 http://127.0.0.1:8095)
 EOF
