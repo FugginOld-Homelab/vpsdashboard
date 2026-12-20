@@ -27,6 +27,10 @@ test('without Tailscale the route is unknown, never no grant', () => {
   assert.deepEqual(col(run({peers: null, selfIp: null, admin: [adm('a', '100.0.0.2')]}), 'route'), ['unknown']);
 });
 
+test('a peer with an empty name and no admin record is named by its IP', () => {
+  assert.deepEqual(col(run({peers: [peer('', '100.0.0.2')]}), 'name'), ['100.0.0.2']);
+});
+
 test('without the admin API the peers still list', () => {
   const out = run({peers: [peer('a', '100.0.0.2')]});
   assert.deepEqual(col(out, 'name'), ['a']);

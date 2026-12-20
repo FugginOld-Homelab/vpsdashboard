@@ -590,13 +590,13 @@ button.small { font-size: 12px; padding: 2px 8px; font-weight: 500; flex: none; 
         <span class="sp"></span>
         <span class="tn-key"><i style="--c:var(--s1)"></i>Received by VPS</span>
         <span class="tn-key"><i style="--c:var(--s3)"></i>Sent by VPS</span>
-        <span class="tn-key"><i style="--c:var(--axis)"></i>Idle or offline</span>
-        <span class="tn-key" title="Peer-to-peer UDP, the fastest path"><i style="--c:var(--ink)"></i>Direct</span>
-        <span class="tn-key" title="Through a Tailscale peer relay on one of your own nodes"><i style="--c:var(--ink);height:0;border-top:3px dashed var(--ink);background:none"></i>Peer relay</span>
-        <span class="tn-key" title="Through a Tailscale DERP server: works everywhere but slower"><i style="--c:var(--ink);height:0;border-top:3px dotted var(--ink);background:none"></i>DERP relay</span>
-        <span class="tn-key"><i style="--c:var(--s2);height:0;border-top:3px dotted var(--s2);background:none"></i>Internet client via NPM</span>
+        <span class="tn-key tn-maponly"><i style="--c:var(--axis)"></i>Idle or offline</span>
+        <span class="tn-key tn-maponly" title="Peer-to-peer UDP, the fastest path"><i style="--c:var(--ink)"></i>Direct</span>
+        <span class="tn-key tn-maponly" title="Through a Tailscale peer relay on one of your own nodes"><i style="--c:var(--ink);height:0;border-top:3px dashed var(--ink);background:none"></i>Peer relay</span>
+        <span class="tn-key tn-maponly" title="Through a Tailscale DERP server: works everywhere but slower"><i style="--c:var(--ink);height:0;border-top:3px dotted var(--ink);background:none"></i>DERP relay</span>
+        <span class="tn-key tn-maponly"><i style="--c:var(--s2);height:0;border-top:3px dotted var(--s2);background:none"></i>Internet client via NPM</span>
       </div>
-      <div class="tn-col"><div id="tnTree"></div><div class="tn-fig" id="tnFig"><svg id="tnSvg" role="img" aria-label="US map of tailnet devices and web visitors, linked to this VPS"></svg></div>
+      <div class="tn-col"><div id="tnTree"></div><div class="tn-fig" id="tnFig" hidden><svg id="tnSvg" role="img" aria-label="US map of tailnet devices and web visitors, linked to this VPS"></svg></div>
       <div class="tn-extra" id="tnExtra"></div></div>
       <div class="scroll"><table id="tnTable">
         <thead><tr><th>Machine</th><th>Route</th><th data-num>RTT</th><th>Last 10 min</th><th data-num title="Traffic with this VPS only, counted since tailscaled last started on it">Since start</th><th>Node key</th><th>Client</th><th>Owner</th></tr></thead>
@@ -1065,7 +1065,7 @@ function tnModel({peers, admin, latency, audit, selfIp, now}) {
       : (!a && p.expired) || (days != null && days <= 0) ? bad(2, 'Key expired')
       : days != null && days < 14 ? {rank: 3, level: 'warn', text: `Key expires in ${left} day${left === 1 ? '' : 's'}`}
       : p && !p.online && !['ios', 'android'].includes((os || '').toLowerCase()) ? bad(4, 'Offline') : null;
-    return {key: ip || 'id:' + (a ? a.id : p.name), ip, name: p?.name || a.name, os, peer: p, admin: a, route,
+    return {key: ip || 'id:' + (a ? a.id : p.name), ip, name: p?.name || a?.name || ip || '?', os, peer: p, admin: a, route,
       ms: latency?.[ip]?.ms ?? null, trouble};
   }).sort((x, y) => {
     const group = d => d.route === 'offline' ? 3 : d.route === 'nogrant' ? 2 : d.ms == null ? 1 : 0;
@@ -1132,9 +1132,9 @@ const tnWidth = r => r <= 0 ? 1.5 : Math.max(1.5, Math.min(12, 1.5 + Math.log10(
 // ---------- Slide-out panel ----------
 let tnOpener = null;   // data-k of what opened it, to refocus on close
 // key: 'self', 'internet', 'net:' + ip or a device key
-function tnSelect(key) {
+function tnSelect(key, from) {   // from: the clicked element (Safari does not focus it on a mouse click)
   const dlg = $('#tnDrawer');
-  if (!dlg.open) { tnOpener = document.activeElement?.dataset?.k; dlg.showModal(); }
+  if (!dlg.open) { tnOpener = from?.dataset.k; dlg.showModal(); }
   tnSel = key; tip.style.display = 'none'; renderTailnet(); dlg.scrollTop = 0;
 }
 function tnDevices() {
@@ -1224,22 +1224,22 @@ function renderTree() {
   const box = $('#tnTree'); if (!box || !LIVE) return;
   const ts = LIVE.tailscale, ok = !!ts?.ok, devices = tnDevices();
   const btn = (key, cls, ...kids) => { const b = h('button', {type: 'button', class: cls + (tnSel === key ? ' sel' : ''), title: 'Show details', 'data-k': 'tree:' + key}, ...kids);
-    b.onclick = () => tnSelect(key); return b; };
+    b.onclick = () => tnSelect(key, b); return b; };
   const name = (state, text) => h('span', {class: 'status tr-name', 'data-s': state}, h('b', {text}));
   const net = LIVE.internet, clients = net?.ok ? net.clients : [], visitors = clients.length + (net?.more || 0);
   const streaming = clients.filter(c => c.sessions.some(s => s.state === 'playing')).length;
   const top = h('div', {class: 'tr-top'},
     btn('internet', 'tr-inet', h('b', {text: 'Internet'}), h('span', {text: net?.ok ? `${visitors} visitor${visitors === 1 ? '' : 's'} to NPM sites · ${streaming} streaming` : net?.error || 'Waiting…'})),
     h('div', {class: 'tr-node'}, h('b', {text: 'Home relay'}), h('span', {text: ts?.self?.relay ? 'DERP ' + ts.self.relay : '—'})));
-  const last = latest(), info = host?.info || {};
+  const last = latest(), info = host?.info || {}, hostUp = host?.status === 'up';   // a down agent's numbers are stale
   const pct = (direct, used, total, fallback) => num(direct) ?? (num(used) != null && num(total) ? used / total * 100 : num(fallback));
   const load = num((Array.isArray(info.la) ? info.la : Array.isArray(last.la) ? last.la : [])[0]);
   const total = ok ? ts.peers.reduce((t, p) => { const r = tnLatest(p.ip); return {i: t.i + r.i, o: t.o + r.o}; }, {i: 0, o: 0}) : null;
   const hub = btn('self', 'tr-hub',
     h('span', {}, name(ok ? 'good' : 'off', ts?.self?.name || SITE_NAME),
       h('span', {text: 'This VPS' + (info.u != null ? ', up ' + dur(info.u) : '')}), h('span', {class: 'mono', text: ts?.self?.ip || '—'})),
-    h('span', {}, tnMeters([['CPU', num(last.cpu) ?? num(info.cpu)], ['Memory', pct(last.mp, last.mu, last.m, info.mp)], ['Disk', pct(last.dp, last.du, last.d, info.dp), 90]]),
-      h('span', {class: 'mono'}, total ? tnFlow(tnRateFmt(total.i), tnRateFmt(total.o)) : null, load != null ? `${total ? ' · ' : ''}load ${nf(load, 2)}` : null)));
+    h('span', {}, hostUp ? tnMeters([['CPU', num(last.cpu) ?? num(info.cpu)], ['Memory', pct(last.mp, last.mu, last.m, info.mp)], ['Disk', pct(last.dp, last.du, last.d, info.dp), 90]]) : null,
+      h('span', {class: 'mono'}, total ? tnFlow(tnRateFmt(total.i), tnRateFmt(total.o)) : null, hostUp && load != null ? `${total ? ' · ' : ''}load ${nf(load, 2)}` : null)));
   const cells = devices.map(d => {
     const level = d.trouble?.level, route = tnRouteText(d);
     return h('div', {class: 'tr-cell', 'data-link': tnLineStyle(d.route), 'data-level': level || ''},
@@ -1298,8 +1298,8 @@ function tnDrawTable() {
       h('td', {class: key.expired || (days != null && days < 14) ? 'warn-text' : '', text: keyText(key) || 'expiry disabled'}),
       h('td', null, a?.version || '—', a?.updateAvailable ? sub('update available', '--warning') : ''),
       h('td', {text: a?.user || a?.tags?.join(' ') || '—'}));
-    tr.onclick = () => tnSelect(d.key);
-    tr.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tnSelect(d.key); } };
+    tr.onclick = () => tnSelect(d.key, tr);
+    tr.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tnSelect(d.key, tr); } };
     tb.append(tr);
   });
 }
@@ -1309,7 +1309,7 @@ function renderTailnet() { renderDrawer(); tnKeepFocus(CARDS.tailnet, () => { tn
 function tnDrawMap() {
   if (!CARDS.tailnet) return;
   const svg = $('#tnSvg'), fig = $('#tnFig'), ts = LIVE?.tailscale, us = tnView === 'map';
-  fig.hidden = !us; $('#tnTree').hidden = us; CARDS.tailnet.querySelectorAll('.tn-key').forEach(k => { k.hidden = !us; });
+  fig.hidden = !us; $('#tnTree').hidden = us; CARDS.tailnet.querySelectorAll('.tn-maponly').forEach(k => { k.hidden = !us; });
   $('#tnExtra').replaceChildren();
   if (!us) { svg.replaceChildren(); tnDots = []; return; }
   const W = fig.clientWidth, H = fig.clientHeight; if (!W || !H) return;
@@ -1478,6 +1478,10 @@ function renderTnUs(svg, W, H, ts) {
   const key = p => p.net ? p.id : p.ip;
   const linkG = el('g', {}, svg), dotG = el('g', {}, svg), pinG = el('g', {}, svg);
   const maxTot = Math.max(1, ...ts.peers.map(p => Math.max(p.rx, p.tx)));
+  const load = p => { if (tnMode !== 'rate') return p.rx + p.tx; const r = tnLatest(p.ip); return r.i + r.o; };
+  // link that gets a rate label: the selected one, else the busiest online peer on the map
+  const labelled = tnSel || [...groups.values()].flatMap(gr => gr.items).filter(p => !p.net && p.online && p.conn !== 'idle').sort((a, b) => load(b) - load(a))[0]?.ip;
+  let tag = null;   // that label, drawn after the pins
   groups.forEach(gr => {
     const dx = gr.pt.x - vps.x, dy = gr.pt.y - vps.y, L = Math.hypot(dx, dy) || 1, sgn = dx < 0 ? 1 : -1;   // bow the arcs upwards
     gr.items.forEach((it, i) => {
@@ -1500,15 +1504,14 @@ function renderTnUs(svg, W, H, ts) {
           el('path', {d: path(2.5 * side), fill: 'none', stroke: col, 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-dasharray': tnPathDash(it, w), opacity: sel ? 1 : .6}, g);
           dot(d, col, side, r[d]); });
         onHover(g, e => showTip(e, it.name + ' ↔ ' + (ts.self?.name || 'VPS'), on ? [[css('--s1'), tnRateFmt(r.i), 'received'], [css('--s3'), tnRateFmt(r.o), 'sent'], [css('--axis'), tnPathText(it) || it.conn, 'path']] : [[css('--axis'), it.online ? 'idle' : 'offline', '']]));
-        if (sel && on && !narrow) { const t = el('text', {x: ((vps.x + 2 * c.x + gr.pt.x) / 4).toFixed(1), y: ((vps.y + 2 * c.y + gr.pt.y) / 4 - 10).toFixed(1), 'text-anchor': 'middle'}, g);
-          t.textContent = tnMode === 'rate' ? `↓ ${tnRateFmt(r.i)}  ↑ ${tnRateFmt(r.o)}` : `↓ ${bytes(it.rx)}  ↑ ${bytes(it.tx)}`; }
+        if (labelled === key(it) && on && !narrow) tag = {c, end: gr.pt, text: tnMode === 'rate' ? `↓ ${tnRateFmt(r.i)}  ↑ ${tnRateFmt(r.o)}` : `↓ ${bytes(it.rx)}  ↑ ${bytes(it.tx)}`};
       }
       el('path', {d: path(0), fill: 'none', stroke: 'transparent', 'stroke-width': 14}, g);
       g.addEventListener('pointerleave', hideTip); g.addEventListener('click', () => tnSelect(key(it)));
     });
   });
   const clickable = (g, id, label) => { g.setAttribute('class', 'node' + (tnSel === id ? ' sel' : '')); g.setAttribute('tabindex', 0); g.setAttribute('role', 'button'); g.setAttribute('aria-label', label); g.setAttribute('data-k', 'map:' + id);
-    g.addEventListener('click', () => tnSelect(id)); g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tnSelect(id); } }); };
+    g.addEventListener('click', () => tnSelect(id, g)); g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tnSelect(id, g); } }); };
   const pin = (pt, col, r, parent) => { el('circle', {cx: pt.x, cy: pt.y, r: r + 7, fill: col, opacity: .2}, parent); el('circle', {cx: pt.x, cy: pt.y, r, fill: col, stroke: 'var(--surface)', 'stroke-width': 2}, parent); };
   const dotCol = it => it.net ? (it.sessions.some(x => x.state === 'playing') ? 'var(--s2)' : Date.now() / 1000 - it.lastSeen < 120 ? 'var(--good)' : 'var(--axis)')
     : it.online && it.conn !== 'idle' ? 'var(--good)' : 'var(--axis)';
@@ -1552,9 +1555,15 @@ function renderTnUs(svg, W, H, ts) {
       if (it.net) el('rect', {x: x0, y, width: rowW, height: rowH, rx: 6, fill: 'none', stroke: it.dc ? 'var(--axis)' : 'var(--s2)', 'stroke-dasharray': '3 3', opacity: .6}, rg);
       clickable(rg, key(it), `${it.name}, ${gr.place}`); });
   });
+  if (tag) {   // on top of the pins, at the first free spot along its link; clicks fall through to the link
+    const w = tw(tag.text, 12) + 6;
+    const at = (t, dy) => { const u = 1 - t; return {x: u * u * vps.x + 2 * u * t * tag.c.x + t * t * tag.end.x, y: u * u * vps.y + 2 * u * t * tag.c.y + t * t * tag.end.y + dy}; };
+    const p = [.5, .35, .65, .2, .8].flatMap(t => [-10, -28, 20].map(dy => at(t, dy))).find(p => fits({x: p.x - w / 2, y: p.y - 12, w, h: 16})) || at(.5, -10);
+    el('text', {x: p.x.toFixed(1), y: p.y.toFixed(1), 'text-anchor': 'middle', style: 'pointer-events:none'}, svg).textContent = tag.text;
+  }
   // places the US map can't show
   const list = (label, items, why) => { if (!items.length) return; extra.append(h('b', {text: label}));
-    items.forEach(it => { const b = h('button', {type: 'button', 'data-k': 'extra:' + key(it), 'aria-pressed': String(tnSel === key(it)), text: it.name + (it.place ? ' · ' + it.place : '')}); b.onclick = () => tnSelect(key(it)); extra.append(b); });
+    items.forEach(it => { const b = h('button', {type: 'button', 'data-k': 'extra:' + key(it), 'aria-pressed': String(tnSel === key(it)), text: it.name + (it.place ? ' · ' + it.place : '')}); b.onclick = () => tnSelect(key(it), b); extra.append(b); });
     if (why) extra.append(h('span', {text: why})); };
   list('Outside the US', outside);
   list('Location unknown', unknown, unknown.some(i => i.net) ? 'web visitors are placed within 10 min' : '');
