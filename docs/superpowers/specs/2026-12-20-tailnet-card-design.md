@@ -133,5 +133,8 @@ this VPS (received), green down to the device (sent), along the whole path: hub,
 More traffic means more and faster dots; an idle or offline link has none; rates are the 5 s live
 ones in both label modes. No dots where the lines are hidden (phone width) or with reduced motion.
 
+The path also lights up: a translucent band in the colour of the larger direction, wider when
+faster, with the busiest device on top of the shared stretch. It stays with reduced motion.
+
 Approaches: whole path (picked; reads as traffic between two machines, dots overlap on the shared
 trunk) or only the drop above each card (unambiguous, but little to see).

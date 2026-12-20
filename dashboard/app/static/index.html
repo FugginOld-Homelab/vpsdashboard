@@ -175,6 +175,7 @@ td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; 
 /* Network tree: hub on top, rows of device cards, each row hung from a bus; a spine runs down the middle gap. */
 #tnTree { max-width: 1080px; margin: 0 auto; position: relative; }
 #tnTree .tr-dots { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.tr-glow { opacity: .35; fill: none; stroke-linecap: round; stroke-linejoin: round; }   /* group opacity: overlaps do not stack */
 #tnTree button, .tr-node { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; font-size: 12px; color: var(--ink-2); padding: 10px 12px; border-radius: 10px; }
 .tr-node { border: 1px solid var(--border); }
 #tnTree b { color: var(--ink); }
@@ -1315,21 +1316,24 @@ function tnDrawTable() {
 
 function renderTailnet() { renderDrawer(); const dots = tnDots; tnKeepFocus(CARDS.tailnet, () => { tnDrawTable(); renderTree(); tnDrawMap(); });
   if (tnView !== 'map') tnTreeDots(dots); }
-// Tree view: dots run between this VPS and each busy device along its connector (blue up = received, green down = sent).
-// `before` are the previous dots, so a redraw does not send them back to the start.
+// Tree view: each busy device's connector lights up (colour of the larger direction, wider when faster) and dots run
+// along it (blue up = received, green down = sent). `before` are the previous dots, so a redraw does not restart them.
 function tnTreeDots(before) {
   const box = $('#tnTree'), hub = box?.querySelector('.tr-hub');
   tnDots = []; tnPos = {self: {}};
-  if (!hub || tnReduce.matches || !box.offsetWidth) return;
+  if (!hub || !box.offsetWidth) return;
   const o = box.getBoundingClientRect(), mid = r => r.left + r.width / 2 - o.left, h0 = hub.getBoundingClientRect();
   const layer = el('svg', {class: 'tr-dots', 'aria-hidden': 'true'}, box), cells = box.querySelectorAll('.tr-cell');
   const was = new Map(before.filter(d => d.lead).map(d => [d.ip + d.d, d.t]));   // each stream's first dot sets its phase
+  const glow = el('g', {class: 'tr-glow'}, layer), lit = [];   // added before any dot, so dots paint over it
   tnDevices().forEach((d, i) => {   // same order as the cells
     if (!d.peer?.online || !cells[i]?.querySelector('.tr-drop').offsetParent) return;   // no connectors on a phone, so no dots
     const c = cells[i].getBoundingClientRect(), y = c.top - o.top;
     const path = [[mid(h0), h0.bottom - o.top], [mid(h0), y], [mid(c), y], [mid(c), cells[i].querySelector('button').getBoundingClientRect().top - o.top]];
     const len = (y - path[0][1]) + Math.abs(path[2][0] - path[1][0]) + (path[3][1] - y), r = tnLatest(d.ip);
     tnPos[d.ip] = {path};
+    if (r.i + r.o > 0) lit.push({path, total: r.i + r.o, stroke: r.i >= r.o ? 'var(--s1)' : 'var(--s3)'});
+    if (tnReduce.matches) return;   // the light is still shown; only the movement is left out
     [['i', 'var(--s1)', 1], ['o', 'var(--s3)', -1]].forEach(([dir, fill, side]) => {
       if (!(r[dir] > 0)) return;
       const k = Math.max(1, Math.min(6, Math.round(Math.log10(r[dir] + 1))));
@@ -1338,6 +1342,8 @@ function tnTreeDots(before) {
         el: el('circle', {r: 2.6, fill}, layer)});
     });
   });
+  // busiest last, so it wins the shared trunk and bus
+  lit.sort((a, b) => a.total - b.total).forEach(l => el('polyline', {points: l.path.join(' '), stroke: l.stroke, 'stroke-width': Math.min(12, 4 + tnWidth(l.total))}, glow));
   tnPlace(0); tnAnimate();
 }
 // The US map view; the Devices view shows the network tree in its place.
