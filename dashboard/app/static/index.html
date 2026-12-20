@@ -175,7 +175,7 @@ td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; 
 /* Network tree: hub on top, rows of device cards, each row hung from a bus; a spine runs down the middle gap. */
 #tnTree { max-width: 1080px; margin: 0 auto; position: relative; }
 #tnTree .tr-dots { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.tr-glow { opacity: .35; fill: none; stroke-linecap: round; stroke-linejoin: round; }   /* group opacity: overlaps do not stack */
+.tr-glow { opacity: .35; fill: none; stroke-linecap: butt; stroke-linejoin: round; }   /* group opacity: overlaps do not stack; butt: no spill onto the cards */
 #tnTree button, .tr-node { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; font-size: 12px; color: var(--ink-2); padding: 10px 12px; border-radius: 10px; }
 .tr-node { border: 1px solid var(--border); }
 #tnTree b { color: var(--ink); }
