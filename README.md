@@ -16,7 +16,7 @@ installed as an app (PWA, needs HTTPS).
 | Monitors | [Uptime Kuma](https://uptime.kuma.pet) `/metrics` | API key |
 | Requests by host, internet clients, scanners | Nginx Proxy Manager access logs (mounted read-only) | NPM data dir |
 | Bans, alerts | CrowdSec LAPI | `cscli bouncers add vps-dashboard` |
-| Tailnet map, peers, per-service traffic, latency, node key expiry | Tailscale LocalAPI socket (read-only GET) + `tsacct` nft counters | Tailscale |
+| Tailnet map (links styled by path: direct, peer relay or DERP), peers, per-service traffic, latency, node key expiry | Tailscale LocalAPI socket (read-only GET) + `tsacct` nft counters | Tailscale |
 | Tailnet devices & policy: every device as the admin console sees it (owner, client version and updates, last seen, key expiry, approval, routes) and the policy file with a diff per change | Tailscale API (read-only OAuth client), in the collector every 10 min → `status.json` + `tspolicy.json` | `/etc/vpsdash-tsapi/env`, see below |
 | Now playing | Plex `/status/sessions`, Jellyfin `/Sessions` | token / API key |
 | Maintenance, reboot-required, apt, unattended-upgrades, SSH logins, public exposure check, Dockwatch, post-quantum check | `vpsdash-hoststatus` (root, every minute) → `/var/lib/vpsdash-hoststatus/status.json` | installed by `install.sh` |

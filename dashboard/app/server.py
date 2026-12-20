@@ -352,14 +352,17 @@ class _UnixHTTP(http.client.HTTPConnection):
 
 def _ts_peer(p):
     dns = (p.get("DNSName") or "").rstrip(".")
-    active, direct = bool(p.get("Active")), bool(p.get("CurAddr"))
-    conn = ("direct" if direct else f"relay {p.get('Relay') or ''}".strip()) if active else "idle"
+    active, direct, prelay = bool(p.get("Active")), bool(p.get("CurAddr")), p.get("PeerRelay") or ""
+    # path type: direct UDP, a Tailscale peer relay (PeerRelay = "ip:port:vni:N"), or a DERP server
+    path = ("direct" if direct else "peer-relay" if prelay else "derp") if active else None
+    conn = {"direct": "direct", "peer-relay": "peer relay", "derp": f"relay {p.get('Relay') or ''}".strip(), None: "idle"}[path]
     last = p.get("LastSeen") or ""
     hs = p.get("LastHandshake") or ""
     return {"name": dns.split(".")[0] or p.get("HostName"), "host": p.get("HostName"),
             "ip": (p.get("TailscaleIPs") or [""])[0], "os": p.get("OS"), "online": bool(p.get("Online")),
             "conn": conn, "rx": p.get("RxBytes") or 0, "tx": p.get("TxBytes") or 0,
             "endpoint": p.get("CurAddr") or None, "relay": p.get("Relay") or None,
+            "path": path, "peerRelay": prelay.split(":vni:")[0] or None,
             "lastHandshake": None if hs.startswith("0001") else hs,
             "lastSeen": None if last.startswith("0001") else last, "exitNode": bool(p.get("ExitNode")),
             # KeyExpiry is absent when expiry is disabled for the node (and on tagged nodes)

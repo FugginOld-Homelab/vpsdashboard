@@ -530,6 +530,9 @@ button.small { font-size: 12px; padding: 2px 8px; font-weight: 500; flex: none; 
         <span class="tn-key"><i style="--c:var(--s1)"></i>Received by VPS</span>
         <span class="tn-key"><i style="--c:var(--s3)"></i>Sent by VPS</span>
         <span class="tn-key"><i style="--c:var(--axis)"></i>Idle or offline</span>
+        <span class="tn-key" title="Peer-to-peer UDP, the fastest path"><i style="--c:var(--ink)"></i>Direct</span>
+        <span class="tn-key" title="Through a Tailscale peer relay on one of your own nodes"><i style="--c:var(--ink);height:0;border-top:3px dashed var(--ink);background:none"></i>Peer relay</span>
+        <span class="tn-key" title="Through a Tailscale DERP server: works everywhere but slower"><i style="--c:var(--ink);height:0;border-top:3px dotted var(--ink);background:none"></i>DERP relay</span>
         <span class="tn-key" id="tnNetKey"><i style="--c:var(--s3);height:0;border-top:3px dotted var(--s3);background:none"></i>Internet client via NPM</span>
       </div>
       <div class="tn">
@@ -1001,7 +1004,7 @@ function renderPeers() {
     td(parts);
     td(p.ip, 'mono'); td(p.os || '—');
     const conn = !p.online ? (p.lastSeen ? 'offline · seen ' + new Date(p.lastSeen).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : 'offline')
-      : p.conn === 'idle' ? 'online · idle' : p.conn;
+      : p.conn === 'idle' ? 'online · idle' : tnPathText(p) || p.conn;
     const kd = keyDays(p), kt = (p.expired || (kd != null && kd < 30)) && keyText(p);
     td(conn + (p.exitNode ? ' · exit node' : '') + (kt ? ' · key ' + kt : ''), kt && (p.expired || kd < 14) ? 'warn-text' : null);
     td(bytes(p.rx), null, true); td(bytes(p.tx), null, true);
@@ -1012,6 +1015,11 @@ function renderPeers() {
 }
 
 // ---------- Tailnet map (hub = this VPS, spokes = peers; rates from the backend's 5 s sampler) ----------
+// Link style by Tailscale path type: solid = direct, long dashes = peer relay, dots = DERP relay (w = line width)
+const tnPathDash = (p, w) => p.path === 'derp' ? `0.1 ${(w + 5).toFixed(1)}` : p.path === 'peer-relay' ? `${(w * 2 + 6).toFixed(1)} ${(w + 5).toFixed(1)}` : 'none';
+const tnPathText = p => p.path === 'direct' ? 'direct' : p.path === 'peer-relay' ? 'peer relay' : p.path === 'derp' ? 'DERP ' + (p.relay || '') : null;
+const tnPathLong = p => p.path === 'direct' ? 'direct · ' + (p.endpoint || '') : p.path === 'peer-relay' ? 'via peer relay ' + (p.peerRelay || '')
+  : p.path === 'derp' ? 'via DERP relay ' + (p.relay || '') + ' (slower; no direct UDP path)' : null;
 let tnSel = null, tnMode = 'rate', tnDots = [], tnPos = {}, tnLast = 0, tnRaf = 0;
 let tnView = (() => { try { return localStorage.getItem('tnView') === 'map' ? 'map' : 'devices'; } catch (_) { return 'devices'; } })();
 const tnEpSeen = {};   // ip -> last direct public IP, so a peer that briefly falls back to DERP keeps its place
@@ -1131,7 +1139,7 @@ function renderTailnet() {
     else [['i', 'var(--s1)', 1], ['o', 'var(--s3)', -1]].forEach(([d, c, side]) => {
       const w = tnMode === 'rate' ? tnWidth(r[d]) : 1.5 + 10.5 * Math.sqrt((d === 'i' ? p.rx : p.tx) / maxTot);
       el('line', {x1: hub.x + nx * 4 * side, y1: hub.y + ny * 4 * side, x2: b.x + nx * 4 * side, y2: b.y + ny * 4 * side,
-        stroke: c, 'stroke-width': w, 'stroke-linecap': 'round', opacity: selp ? 1 : .65}, g);
+        stroke: c, 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-dasharray': tnPathDash(p, w), opacity: selp ? 1 : .65}, g);
       if (r[d] > 0) { const k = Math.max(1, Math.min(6, Math.round(Math.log10(r[d] + 1))));
         for (let j = 0; j < k; j++) tnDots.push({ip: p.ip, d, side, t: j / k, v: .1 + Math.log10(r[d] + 10) * .045,
           el: el('circle', {r: 2.6, fill: c, stroke: 'var(--surface)', 'stroke-width': 1}, dotG)}); }
@@ -1143,7 +1151,7 @@ function renderTailnet() {
       const t = el('text', {x: hub.x + dx * .55 + nx * off, y: hub.y + dy * .55 + ny * off + 4, 'text-anchor': Math.abs(dy) > Math.abs(dx) ? (nx > 0 ? 'start' : 'end') : 'middle'}, g); t.textContent = lab;
     }
     onHover(g, e => showTip(e, p.name + ' ↔ ' + SITE_NAME, on ? [[css('--s1'), tnRateFmt(r.i), 'received'], [css('--s3'), tnRateFmt(r.o), 'sent'],
-      [css('--axis'), bytes(p.rx + p.tx), 'since start']] : [[css('--axis'), p.online ? 'idle' : 'offline', '']]));
+      [css('--axis'), bytes(p.rx + p.tx), 'since start'], [css('--axis'), tnPathText(p) || p.conn, 'path']] : [[css('--axis'), p.online ? 'idle' : 'offline', '']]));
     g.addEventListener('pointerleave', hideTip); g.addEventListener('click', () => tnSelect(p.ip));
   });
 
@@ -1163,7 +1171,7 @@ function renderTailnet() {
     node(c.id, b.x, b.y, nw, nh, clip(c.name, narrow ? 13 : 17), play ? `▶ ${play.server}` : c.home ? 'home · public' : c.dc ? 'likely bot / VPN' : clip(c.ip, narrow ? 15 : 19),
       'peer net' + (c.dc ? ' dc' : ''), play ? 'var(--s3)' : c.dc ? 'var(--axis)' : Date.now() / 1000 - c.lastSeen < 120 ? 'var(--good)' : 'var(--axis)'); });
   order.filter(p => !p.net).forEach(p => { const b = tnPos[p.ip];
-    node(p.ip, b.x, b.y, nw, nh, clip(p.name, narrow ? 13 : 17), !p.online ? 'offline' : p.conn === 'direct' ? 'direct' : p.conn,
+    node(p.ip, b.x, b.y, nw, nh, clip(p.name, narrow ? 13 : 17), !p.online ? 'offline' : tnPathText(p) || p.conn,
       'peer', p.online ? (p.conn === 'idle' ? 'var(--axis)' : 'var(--good)') : 'var(--axis)'); });
 
   const on = peers.filter(p => p.online).length, busiest = peers.slice().sort((a, b) => (b.rx + b.tx) - (a.rx + a.tx))[0];
@@ -1236,7 +1244,7 @@ function tnRenderPanel(panel, ts, totals) {
   }
   row('Tailscale IP', h('span', {class: 'mono', text: p.ip}));
   row('OS', p.os || '—');
-  row('Path', !p.online ? (p.lastSeen ? 'last seen ' + ago(p.lastSeen) : 'offline') : p.conn === 'direct' ? 'direct · ' + (p.endpoint || '') : p.conn === 'idle' ? 'idle (no recent traffic)' : 'via DERP relay ' + (p.relay || ''));
+  row('Path', !p.online ? (p.lastSeen ? 'last seen ' + ago(p.lastSeen) : 'offline') : p.conn === 'idle' ? 'idle (no recent traffic)' : tnPathLong(p) || p.conn);
   if (p.online && p.lastHandshake) row('Handshake', ago(p.lastHandshake));
   row('Node key', p.expired ? 'EXPIRED: re-authenticate the device' : p.keyExpiry ? `${keyText(p)} (${whenShort(p.keyExpiry)})` : 'expiry disabled');
   const gl = LIVE?.host?.tailnet?.geo?.peers?.[p.ip];
@@ -1352,9 +1360,9 @@ function renderTnUs(svg, W, H, ts, panel) {
         if (!on) el('path', {d: path(0), fill: 'none', stroke: 'var(--axis)', 'stroke-width': 1.5, 'stroke-dasharray': '4 5'}, g);
         else [['i', 'var(--s1)', 1], ['o', 'var(--s3)', -1]].forEach(([d, col, side]) => {
           const w = tnMode === 'rate' ? tnWidth(r[d]) : 1.5 + 10.5 * Math.sqrt((d === 'i' ? it.rx : it.tx) / maxTot);
-          el('path', {d: path(2.5 * side), fill: 'none', stroke: col, 'stroke-width': w, 'stroke-linecap': 'round', opacity: sel ? 1 : .6}, g);
+          el('path', {d: path(2.5 * side), fill: 'none', stroke: col, 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-dasharray': tnPathDash(it, w), opacity: sel ? 1 : .6}, g);
           dot(d, col, side, r[d]); });
-        onHover(g, e => showTip(e, it.name + ' ↔ ' + (ts.self?.name || 'VPS'), on ? [[css('--s1'), tnRateFmt(r.i), 'received'], [css('--s3'), tnRateFmt(r.o), 'sent']] : [[css('--axis'), it.online ? 'idle' : 'offline', '']]));
+        onHover(g, e => showTip(e, it.name + ' ↔ ' + (ts.self?.name || 'VPS'), on ? [[css('--s1'), tnRateFmt(r.i), 'received'], [css('--s3'), tnRateFmt(r.o), 'sent'], [css('--axis'), tnPathText(it) || it.conn, 'path']] : [[css('--axis'), it.online ? 'idle' : 'offline', '']]));
         if (sel && on && !narrow) { const t = el('text', {x: ((vps.x + 2 * c.x + gr.pt.x) / 4).toFixed(1), y: ((vps.y + 2 * c.y + gr.pt.y) / 4 - 10).toFixed(1), 'text-anchor': 'middle'}, g);
           t.textContent = tnMode === 'rate' ? `↓ ${tnRateFmt(r.i)}  ↑ ${tnRateFmt(r.o)}` : `↓ ${bytes(it.rx)}  ↑ ${bytes(it.tx)}`; }
       }
