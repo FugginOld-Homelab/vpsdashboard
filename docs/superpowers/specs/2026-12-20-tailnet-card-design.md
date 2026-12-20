@@ -104,7 +104,7 @@ last check failed, it says so and how old the data is.
 
 ## Removed on purpose
 
-- The moving traffic dots on the Devices view. The US map keeps its own.
+- The circular map and its dots. (Dots along the tree connectors were added later; see below.)
 - Separate on-map icons for web visitors in the Devices view (they are in the panel; the US
   map still draws them).
 
@@ -125,3 +125,13 @@ last check failed, it says so and how old the data is.
 
 How the connector lines are drawn, the column counts and breakpoints, and the wording of
 the warnings.
+
+## Added after first use: moving dots
+
+Live traffic on the Devices view, asked for once the card ran on real data. Blue dots move up to
+this VPS (received), green down to the device (sent), along the whole path: hub, trunk, bus, drop.
+More traffic means more and faster dots; an idle or offline link has none; rates are the 5 s live
+ones in both label modes. No dots where the lines are hidden (phone width) or with reduced motion.
+
+Approaches: whole path (picked; reads as traffic between two machines, dots overlap on the shared
+trunk) or only the drop above each card (unambiguous, but little to see).

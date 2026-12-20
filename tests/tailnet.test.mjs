@@ -5,8 +5,8 @@ import {readFileSync} from 'node:fs';
 const html = readFileSync(new URL('../dashboard/app/static/index.html', import.meta.url), 'utf8');
 const m = /\/\/ tn-model:start\r?\n([\s\S]*?)\/\/ tn-model:end/.exec(html);
 assert.ok(m, 'tn-model block not found in index.html');
-const {tnModel, tnTroubleFirst, tnBeszel, tnSelValid} =
-  new Function(m[1] + '\nreturn {tnModel, tnTroubleFirst, tnBeszel, tnSelValid};')();
+const {tnModel, tnTroubleFirst, tnBeszel, tnSelValid, tnAlong} =
+  new Function(m[1] + '\nreturn {tnModel, tnTroubleFirst, tnBeszel, tnSelValid, tnAlong};')();
 
 const NOW = Date.parse('2026-12-20T12:00:00Z');
 const inDays = d => new Date(NOW + d * 86400e3).toISOString();
@@ -96,4 +96,14 @@ test('a selection that no longer exists is dropped', () => {
   const devs = [{key: '100.0.0.2'}], clients = [{ip: '203.0.113.5'}];
   for (const sel of ['self', 'internet', '100.0.0.2', 'net:203.0.113.5']) assert.equal(tnSelValid(sel, devs, clients), sel);
   for (const sel of ['100.0.0.9', 'net:203.0.113.9', null]) assert.equal(tnSelValid(sel, devs, clients), null);
+});
+
+test('a point along a bent connector, with the sideways direction for its lane', () => {
+  const pts = [[0, 0], [0, 10], [30, 10]];   // 40 long
+  const at = f => { const q = tnAlong(pts, f); return [q.x, q.y]; };
+  assert.deepEqual([at(0), at(0.25), at(0.625), at(1)], [[0, 0], [0, 10], [15, 10], [30, 10]]);
+  const q = tnAlong(pts, 0.625);
+  assert.deepEqual([q.nx + 0, q.ny], [0, 1]);   // + 0 turns -0 into 0
+  const straight = tnAlong([[5, 0], [5, 0], [5, 8]], 0.5);   // the device sits right under the trunk
+  assert.deepEqual([straight.x, straight.y], [5, 4]);
 });

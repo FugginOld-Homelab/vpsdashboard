@@ -173,7 +173,8 @@ td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; 
 .tn-svc .bar i { display: block; height: 100%; background: var(--s1); }
 .tn-svc .muted { color: var(--ink-2); }
 /* Network tree: hub on top, rows of device cards, each row hung from a bus; a spine runs down the middle gap. */
-#tnTree { max-width: 1080px; margin: 0 auto; }
+#tnTree { max-width: 1080px; margin: 0 auto; position: relative; }
+#tnTree .tr-dots { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #tnTree button, .tr-node { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; font-size: 12px; color: var(--ink-2); padding: 10px 12px; border-radius: 10px; }
 .tr-node { border: 1px solid var(--border); }
 #tnTree b { color: var(--ink); }
@@ -1083,6 +1084,14 @@ function tnBeszel(systems, device) {
 function tnSelValid(sel, devices, clients) {
   return sel === 'self' || sel === 'internet' || devices.some(d => d.key === sel) || (clients || []).some(c => 'net:' + c.ip === sel) ? sel : null;
 }
+// Point at fraction f of a polyline [[x, y], …], and the unit normal there (the sideways direction for a lane).
+function tnAlong(pts, f) {
+  const segs = pts.slice(1).map((q, i) => [pts[i], q, Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1])]).filter(s => s[2]);
+  let left = f * segs.reduce((a, s) => a + s[2], 0), k = 0;
+  while (k < segs.length - 1 && left > segs[k][2]) left -= segs[k++][2];
+  const [a, b, len] = segs[k], u = left / len, dx = (b[0] - a[0]) / len, dy = (b[1] - a[1]) / len;
+  return {x: a[0] + (b[0] - a[0]) * u, y: a[1] + (b[1] - a[1]) * u, nx: -dy, ny: dx};
+}
 // tn-model:end
 
 // ---------- Tailnet map (hub = this VPS, spokes = peers; rates from the backend's 5 s sampler) ----------
@@ -1304,7 +1313,33 @@ function tnDrawTable() {
   });
 }
 
-function renderTailnet() { renderDrawer(); tnKeepFocus(CARDS.tailnet, () => { tnDrawTable(); renderTree(); tnDrawMap(); }); }
+function renderTailnet() { renderDrawer(); const dots = tnDots; tnKeepFocus(CARDS.tailnet, () => { tnDrawTable(); renderTree(); tnDrawMap(); });
+  if (tnView !== 'map') tnTreeDots(dots); }
+// Tree view: dots run between this VPS and each busy device along its connector (blue up = received, green down = sent).
+// `before` are the previous dots, so a redraw does not send them back to the start.
+function tnTreeDots(before) {
+  const box = $('#tnTree'), hub = box?.querySelector('.tr-hub');
+  tnDots = []; tnPos = {self: {}};
+  if (!hub || tnReduce.matches || !box.offsetWidth) return;
+  const o = box.getBoundingClientRect(), mid = r => r.left + r.width / 2 - o.left, h0 = hub.getBoundingClientRect();
+  const layer = el('svg', {class: 'tr-dots', 'aria-hidden': 'true'}, box), cells = box.querySelectorAll('.tr-cell');
+  const was = new Map(before.map(d => [d.ip + d.d + d.n, d.t]));
+  tnDevices().forEach((d, i) => {   // same order as the cells
+    if (!d.peer?.online || !cells[i]?.querySelector('.tr-drop').offsetParent) return;   // no connectors on a phone, so no dots
+    const c = cells[i].getBoundingClientRect(), y = c.top - o.top;
+    const path = [[mid(h0), h0.bottom - o.top], [mid(h0), y], [mid(c), y], [mid(c), cells[i].querySelector('button').getBoundingClientRect().top - o.top]];
+    const len = (y - path[0][1]) + Math.abs(path[2][0] - path[1][0]) + (path[3][1] - y), r = tnLatest(d.ip);
+    tnPos[d.ip] = {path};
+    [['i', 'var(--s1)', 1], ['o', 'var(--s3)', -1]].forEach(([dir, fill, side]) => {
+      if (!(r[dir] > 0)) return;
+      const k = Math.max(1, Math.min(6, Math.round(Math.log10(r[dir] + 1))));
+      for (let j = 0; j < k; j++) { const n = j + '/' + k;
+        tnDots.push({ip: d.ip, d: dir, side, n, t: was.get(d.ip + dir + n) ?? j / k, v: (30 + 18 * Math.log10(r[dir] + 10)) / len,
+          el: el('circle', {r: 2.6, fill}, layer)}); }
+    });
+  });
+  tnPlace(0); tnAnimate();
+}
 // The US map view; the Devices view shows the network tree in its place.
 function tnDrawMap() {
   if (!CARDS.tailnet) return;
@@ -1407,6 +1442,8 @@ function tnPlace(dt) {
   const a = tnPos.self; if (!a) return;
   tnDots.forEach(d => { const b = tnPos[d.ip]; if (!b) return;
     d.t = (d.t + d.v * dt) % 1;
+    if (b.path) { const q = tnAlong(b.path, d.d === 'i' ? 1 - d.t : d.t);   // tree: along the connector, one lane each way
+      d.el.setAttribute('cx', (q.x + q.nx * 2.5 * d.side).toFixed(1)); d.el.setAttribute('cy', (q.y + q.ny * 2.5 * d.side).toFixed(1)); return; }
     const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L, f = d.d === 'i' ? 1 - d.t : d.t;
     const off = b.off ?? 4;
     if (b.c) { const g = 1 - f;   // US view: quadratic curve from the VPS (a) via b.c to b

@@ -110,7 +110,8 @@ One read-only card (Traffic & network tab), top to bottom:
 
 - **Network tree:** Internet (web visitors to the NPM sites) and the home relay, then this VPS,
   then one card per device. A solid line is direct or idle, dashed goes through a relay, dotted is
-  offline or no grant. CPU and disk show for a device only if a Beszel system has its name
+  offline or no grant. Dots move along a busy device's line: blue toward this VPS, green toward
+  the device (not on phone widths or with reduced motion). CPU and disk show for a device only if a Beszel system has its name
   (ignoring case); otherwise it shows traffic. A **US map** toggle swaps the tree for the map.
 - **Machines table:** route, ping time, last 10 min of traffic, total since tailscaled started,
   node key, client version and owner. Devices in trouble come first (waiting for approval,
