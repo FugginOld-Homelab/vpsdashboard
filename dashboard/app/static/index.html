@@ -140,9 +140,8 @@ td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; 
 .tn-bar .sp { flex: 1; }
 .tn-bar button { font-size: 12px; padding: 3px 9px; }
 .tn-key i { display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; background: var(--c); }
-.tn-fig { position: relative; height: 440px; border-radius: 10px; background: var(--wash); touch-action: manipulation; }
+.tn-fig { position: relative; aspect-ratio: 960 / 600; border-radius: 10px; background: var(--wash); touch-action: manipulation; }
 .tn-fig > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.tn-fig.us { height: auto; aspect-ratio: 960 / 600; }
 .tn-fig svg .us-st { fill: var(--grid); stroke: var(--surface); stroke-width: 1; stroke-linejoin: round; vector-effect: non-scaling-stroke; opacity: .7; }
 .tn-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .tn-extra { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--ink-2); align-items: center; }
@@ -153,12 +152,9 @@ td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; 
 .tn-fig svg .nm { fill: var(--ink); font-weight: 650; font-size: 13px; }
 .tn-fig svg .node { cursor: pointer; outline: none; }
 .tn-fig svg .node rect { fill: var(--surface); stroke: var(--border); }
-.tn-fig svg .node.hub rect { stroke: var(--s1); stroke-width: 2; }
 .tn-fig svg .node:focus-visible rect, .tn-fig svg .node.sel rect { stroke: var(--ink); stroke-width: 2; }
 .tn-fig svg .node:focus-visible circle { stroke: var(--ink); stroke-width: 2; }
 .tn-fig svg .lnk { cursor: pointer; }
-.tn-fig svg .node.net rect { stroke-dasharray: 4 3; }
-.tn-fig svg .node.net.dc { opacity: .6; }
 .tn-panel { border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .tn-panel h3 { margin: 0; font-size: 15px; font-weight: 650; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
 .tn-rates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -176,6 +172,62 @@ td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; 
 .tn-svc .bar { grid-column: 1 / -1; height: 3px; border-radius: 2px; background: var(--grid); margin: -1px 0 3px; overflow: hidden; }
 .tn-svc .bar i { display: block; height: 100%; background: var(--s1); }
 .tn-svc .muted { color: var(--ink-2); }
+/* Network tree: hub on top, rows of device cards, each row hung from a bus; a spine runs down the middle gap. */
+#tnTree { max-width: 1080px; margin: 0 auto; }
+#tnTree button, .tr-node { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; font-size: 12px; color: var(--ink-2); padding: 10px 12px; border-radius: 10px; }
+.tr-node { border: 1px solid var(--border); }
+#tnTree b { color: var(--ink); }
+#tnTree button.sel { border-color: var(--s1); box-shadow: 0 0 0 1px var(--s1); }
+#tnTree .tr-card.nogrant { border-style: dashed; }
+.tr-top { display: grid; grid-template-columns: repeat(2, minmax(0, 240px)); column-gap: 40px; justify-content: center; }
+.tr-join { width: 282px; height: 20px; margin: 0 auto; border: solid var(--axis); border-width: 0 2px 2px; }
+.tr-stem { width: 2px; height: 24px; margin: 0 auto; background: var(--axis); }
+#tnTree .tr-hub { width: min(480px, 100%); margin: 0 auto; flex-direction: row; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 20px; padding: 12px 16px; background: var(--wash); }
+.tr-hub > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tr-hub > span + span { flex: 0 1 290px; gap: 8px; }
+#tnTree .tr-name { font-size: 14px; min-width: 0; }
+.tr-name b { overflow: hidden; text-overflow: ellipsis; }
+.tr-name[data-s="good"] { --c: var(--good); } .tr-name[data-s="warn"] { --c: var(--warning); } .tr-name[data-s="bad"] { --c: var(--critical); } .tr-name[data-s="off"] { --c: var(--axis); }
+.tr-foot { margin-top: auto; padding-top: 6px; }
+.tr-rx { color: var(--s1); } .tr-tx { color: var(--s3); }
+.tr-meters { display: flex; gap: 12px; }
+.tr-m { flex: 1; min-width: 0; }
+.tr-m > span { display: flex; justify-content: space-between; gap: 4px; }
+.tr-m > i { display: block; height: 2px; margin-top: 3px; background: var(--grid); }
+.tr-m > i > i { display: block; height: 100%; background: var(--ink-2); }
+#tnTree .tr-m.hot b { color: var(--warning); } .tr-m.hot > i > i { background: var(--warning); }
+.tr-grid { display: grid; gap: 30px 40px; }
+.tr-cell { position: relative; display: flex; flex-direction: column; min-width: 0; padding-top: 44px; }
+.tr-cell > button { flex: 1; }
+.tr-cell::before { content: ""; position: absolute; top: -1px; left: -20px; right: -20px; border-top: 2px solid var(--axis); }
+.tr-drop { position: absolute; top: 0; left: calc(50% - 1px); height: 44px; border-left: 2px solid var(--axis); }
+.tr-cell[data-link="dashed"] .tr-drop { border-left-style: dashed; }
+.tr-cell[data-link="dotted"] .tr-drop { border-left-style: dotted; }
+.tr-cell[data-level="warn"] .tr-drop { border-color: var(--warning); }
+.tr-cell[data-level="bad"] .tr-drop { border-color: var(--critical); }
+.tr-route { position: absolute; left: calc(50% + 10px); top: -33px; max-width: calc(50% + 8px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px/16px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.tr-legend { grid-column: -2 / -1; align-self: end; display: flex; flex-direction: column; margin: 0; padding: 0 12px; font-size: 12px; line-height: 22px; color: var(--ink-2); }
+.tr-legend i { display: inline-block; width: 24px; margin-right: 10px; vertical-align: middle; border-top: 2px solid var(--axis); }
+@media (min-width: 1100px) {
+  .tr-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .tr-cell:nth-of-type(4n+1)::before { left: 50%; }
+  .tr-cell:nth-of-type(4n)::before, .tr-cell:nth-of-type(4n+3):last-of-type::before { right: 50%; }
+  .tr-cell:nth-of-type(4n+1):last-of-type::before { right: calc(-100% - 60px); }
+  .tr-cell:nth-of-type(4n+2):nth-last-of-type(n+4)::after { content: ""; position: absolute; top: 0; bottom: -30px; left: calc(100% + 19px); border-left: 2px solid var(--axis); }
+}
+@media (min-width: 641px) and (max-width: 1099.98px) {
+  .tr-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 600px; margin: 0 auto; }
+  .tr-cell:nth-of-type(odd)::before { left: 50%; }
+  .tr-cell:nth-of-type(even)::before { right: 50%; }
+  .tr-cell:nth-of-type(odd):nth-last-of-type(n+3)::after { content: ""; position: absolute; top: 0; bottom: -30px; left: calc(100% + 19px); border-left: 2px solid var(--axis); }
+}
+@media (max-width: 640px) {
+  .tr-join, .tr-stem, .tr-drop, .tr-cell::before, .tr-legend { display: none; }
+  .tr-top, .tr-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  #tnTree .tr-hub { margin: 8px 0; }
+  .tr-cell { padding-top: 0; }
+  .tr-route { position: static; max-width: none; }
+}
 #tnTable, #tnPolicy { margin-top: 12px; }
 #tnTable tbody tr[data-k] { cursor: pointer; }
 #tnTable tbody tr[data-k]:hover, #tnTable tbody tr.sel { background: var(--wash); }
@@ -209,7 +261,6 @@ td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; 
 .geo-ips { display: flex; flex-direction: column; gap: 6px; font-size: 12px; max-height: 300px; overflow-y: auto; }
 .geo-ips .ip { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; border-top: 1px solid var(--grid); padding-top: 5px; }
 .geo-ips .ip .mono { font-weight: 600; }
-@media (max-width: 640px) { .tn-fig { height: 360px; } }
 footer { color: var(--ink-2); font-size: 12px; margin-top: 24px; }
 .grid { grid-auto-flow: row dense; }
 .kpis { margin-bottom: 4px; }
@@ -531,8 +582,8 @@ button.small { font-size: 12px; padding: 2px 8px; font-weight: 500; flex: none; 
     </div>
 
     <div data-card="tailnet" class="card c12 live">
-      <h2>Tailnet map <span class="src">Tailscale · every 5 s</span></h2>
-      <p class="sub" id="tnSub">Every device that talks to this VPS over Tailscale, plus public visitors to the NPM sites. Line thickness follows throughput.</p>
+      <h2>Tailnet <span class="src">Tailscale · every 5 s</span></h2>
+      <p class="sub" id="tnSub">Every device that talks to this VPS over Tailscale, plus public visitors to the NPM sites.</p>
       <div class="tn-bar">
         <span role="group" aria-label="Map view" id="tnView"><button aria-pressed="true" data-v="devices">Devices</button> <button aria-pressed="false" data-v="map">US map</button></span>
         <span role="group" aria-label="Link labels" id="tnMode"><button aria-pressed="true" data-m="rate">Live rate</button> <button aria-pressed="false" data-m="total">Since tailscaled start</button></span>
@@ -543,9 +594,9 @@ button.small { font-size: 12px; padding: 2px 8px; font-weight: 500; flex: none; 
         <span class="tn-key" title="Peer-to-peer UDP, the fastest path"><i style="--c:var(--ink)"></i>Direct</span>
         <span class="tn-key" title="Through a Tailscale peer relay on one of your own nodes"><i style="--c:var(--ink);height:0;border-top:3px dashed var(--ink);background:none"></i>Peer relay</span>
         <span class="tn-key" title="Through a Tailscale DERP server: works everywhere but slower"><i style="--c:var(--ink);height:0;border-top:3px dotted var(--ink);background:none"></i>DERP relay</span>
-        <span class="tn-key" id="tnNetKey"><i style="--c:var(--s3);height:0;border-top:3px dotted var(--s3);background:none"></i>Internet client via NPM</span>
+        <span class="tn-key"><i style="--c:var(--s2);height:0;border-top:3px dotted var(--s2);background:none"></i>Internet client via NPM</span>
       </div>
-      <div class="tn-col"><div class="tn-fig" id="tnFig"><svg id="tnSvg" role="img" aria-label="Tailnet map with this server in the centre"></svg></div>
+      <div class="tn-col"><div id="tnTree"></div><div class="tn-fig" id="tnFig"><svg id="tnSvg" role="img" aria-label="US map of tailnet devices and web visitors, linked to this VPS"></svg></div>
       <div class="tn-extra" id="tnExtra"></div></div>
       <div class="scroll"><table id="tnTable">
         <thead><tr><th>Machine</th><th>Route</th><th data-num>RTT</th><th>Last 10 min</th><th data-num title="Traffic with this VPS only, counted since tailscaled last started on it">Since start</th><th>Node key</th><th>Client</th><th>Owner</th></tr></thead>
@@ -572,7 +623,7 @@ button.small { font-size: 12px; padding: 2px 8px; font-weight: 500; flex: none; 
     </div>
   </div>
 
-  <footer>The page polls the dashboard backend every 15 s. The backend caches Beszel and Uptime Kuma for 10 s, Tailscale and host status for 15 s, CrowdSec for 30 s, the NPM logs for 60 s and the 7/30-day history for 5 min. The tailnet map polls its own endpoint every 5 s while it is on screen; the backend samples Tailscale's per-peer byte counters every 5 s and keeps 10 min of rates in memory. Bandwidth is estimated every 5 min and Plex/Jellyfin sessions refresh every 15 s. Host status comes from <span class="mono">vpsdash-hoststatus.timer</span> (root, every minute; apt is rechecked every 10 min and Dockwatch every 5 min). The tailnet map's per-service split comes from counters in the nft table <span class="mono">inet tsacct</span> on <span class="mono">tailscale0</span> (counts only, no blocking), and latency from <span class="mono">tailscale ping</span>, both read by the host status timer every minute (phones every 10 min). The traffic-source map is rebuilt every 10 min by the same timer from 30 days of NPM logs, the sshd journal and CrowdSec alerts. The tailnet grant audit runs from <span class="mono">vpsdash-netaudit.timer</span> (root, nmap, every 6 h).</footer>
+  <footer>The page polls the dashboard backend every 15 s. The backend caches Beszel and Uptime Kuma for 10 s, Tailscale and host status for 15 s, CrowdSec for 30 s, the NPM logs for 60 s and the 7/30-day history for 5 min. The Tailnet card polls its own endpoint every 5 s while it is on screen; the backend samples Tailscale's per-peer byte counters every 5 s and keeps 10 min of rates in memory. Bandwidth is estimated every 5 min and Plex/Jellyfin sessions refresh every 15 s. Host status comes from <span class="mono">vpsdash-hoststatus.timer</span> (root, every minute; apt is rechecked every 10 min and Dockwatch every 5 min). The Tailnet card's per-service split comes from counters in the nft table <span class="mono">inet tsacct</span> on <span class="mono">tailscale0</span> (counts only, no blocking), and latency from <span class="mono">tailscale ping</span>, both read by the host status timer every minute (phones every 10 min). The traffic-source map is rebuilt every 10 min by the same timer from 30 days of NPM logs, the sshd journal and CrowdSec alerts. The tailnet grant audit runs from <span class="mono">vpsdash-netaudit.timer</span> (root, nmap, every 6 h).</footer>
 </main>
 
 <div id="tip" role="tooltip"></div>
@@ -1042,7 +1093,6 @@ const tnPathLong = p => p.path === 'direct' ? 'direct · ' + (p.endpoint || '') 
   : p.path === 'derp' ? 'via DERP relay ' + (p.relay || '') + ' (slower; no direct UDP path)' : null;
 let tnSel = null, tnMode = 'rate', tnDots = [], tnPos = {}, tnLast = 0, tnRaf = 0;
 let tnView = (() => { try { return localStorage.getItem('tnView') === 'map' ? 'map' : 'devices'; } catch (_) { return 'devices'; } })();
-const tnEpSeen = {};   // ip -> last direct public IP, so a peer that briefly falls back to DERP keeps its place
 const TN_PORTS = {22: 'SSH', 80: 'HTTP', 443: 'HTTPS', 5001: 'ADS-B', 8000: 'restic backups', 8096: 'Jellyfin', 32400: 'Plex'};
 const TN_LOCAL = {22: 'SSH into VPS', 53: 'DNS', 45876: 'Beszel agent'};
 const tnSvcName = r => r.side === 'c' ? (TN_PORTS[r.port] || `${r.proto} ${r.port}`) : (TN_LOCAL[r.port] || `${r.proto} ${r.port} on VPS`);
@@ -1076,7 +1126,6 @@ function tnLatency(ip) {
 const tnReduce = matchMedia('(prefers-reduced-motion: reduce)');
 function tnRateFmt(b) { if (!b) return '0 B/s'; const u = ['B/s', 'KB/s', 'MB/s', 'GB/s']; let i = 0;
   while (b >= 1024 && i < 3) { b /= 1024; i++; } return nf(b, i && b < 10 ? 1 : 0) + ' ' + u[i]; }
-const tnEpHost = ep => { if (!ep) return null; const m = /^\[(.*)\]:\d+$/.exec(ep); return m ? m[1] : ep.replace(/:\d+$/, ''); };
 function tnLatest(ip) { const hs = LIVE?.tailnet?.rates?.[ip]; const last = hs && hs[hs.length - 1];
   return last && Date.now() / 1000 - last[0] < 20 ? {i: last[1], o: last[2]} : {i: 0, o: 0}; }
 const tnWidth = r => r <= 0 ? 1.5 : Math.max(1.5, Math.min(12, 1.5 + Math.log10(r / 1024 + 1) * 3.2));
@@ -1150,13 +1199,62 @@ function tnRenderNoPeer(panel, d) {
     dl, ...tnAdmin(a));
 }
 
-function tnOrder(peers) {
-  // Peers that share a public endpoint IP (same home NAT) sit next to each other, the biggest group on the right.
-  const groups = {}; peers.forEach(p => { if (p.online && p.endpoint) tnEpSeen[p.ip] = tnEpHost(p.endpoint);
-    const k = p.online ? tnEpSeen[p.ip] : null; if (k) (groups[k] = groups[k] || []).push(p); });
-  const multi = Object.entries(groups).filter(([, g]) => g.length > 1).sort((a, b) => b[1].length - a[1].length);
-  const inGroup = new Set(multi.flatMap(([, g]) => g)), rest = peers.filter(p => !inGroup.has(p));
-  return {order: [...multi.flatMap(([, g]) => g), ...rest], groups: multi};
+// ---------- Network tree (Devices view) ----------
+// Shared with the machines table.
+const tnDotState = d => d.trouble?.level || ((d.peer ? d.peer.online : d.admin.connected) ? 'good' : 'off');
+const tnRouteText = d => d.route === 'nogrant' ? 'no grant' : d.route === 'unknown' ? '—' : (d.peer.online && tnPathText(d.peer)) || d.route;
+const tnLineStyle = route => route === 'direct' || route === 'idle' ? 'solid' : route === 'derp' || route === 'peer-relay' ? 'dashed' : 'dotted';
+const tnFlow = (down, up) => [h('span', {class: 'tr-rx', text: '↓ '}), down, ' ', h('span', {class: 'tr-tx', text: '↑ '}), up];
+function tnMeters(list) {   // [label, percent or null, warn from]
+  const m = list.filter(x => x[1] != null).map(([label, v, warn]) => h('span', {class: 'tr-m' + (v >= warn ? ' hot' : '')},
+    h('span', {}, label, h('b', {text: nf(v, 0) + '%'})), h('i', {}, h('i', {style: `width:${Math.max(0, Math.min(100, v))}%`}))));
+  return m.length ? h('span', {class: 'tr-meters'}, m) : null;
+}
+function tnTreeFoot(d) {
+  const p = d.peer, a = d.admin, seen = t => t ? 'Last seen ' + ago(t) : 'Offline';
+  if (d.route === 'offline') return seen(p.lastSeen || a?.lastSeen);
+  const sys = tnBeszel(LIVE.beszel?.ok ? LIVE.beszel.systems : [], d);
+  const meters = sys && tnMeters([['CPU', sys.cpu], ['Disk', sys.disk, 90]]);
+  if (meters) return meters;
+  if (!p) return a.connected ? 'Online · from admin API' : seen(a.lastSeen);
+  const r = tnLatest(p.ip);
+  return h('span', {class: 'mono'}, tnMode === 'rate' ? tnFlow(tnRateFmt(r.i), tnRateFmt(r.o)) : tnFlow(bytes(p.rx), bytes(p.tx)));
+}
+function renderTree() {
+  const box = $('#tnTree'); if (!box || !LIVE) return;
+  const ts = LIVE.tailscale, ok = !!ts?.ok, devices = tnDevices();
+  const btn = (key, cls, ...kids) => { const b = h('button', {type: 'button', class: cls + (tnSel === key ? ' sel' : ''), title: 'Show details', 'data-k': 'tree:' + key}, ...kids);
+    b.onclick = () => tnSelect(key); return b; };
+  const name = (state, text) => h('span', {class: 'status tr-name', 'data-s': state}, h('b', {text}));
+  const net = LIVE.internet, clients = net?.ok ? net.clients : [], visitors = clients.length + (net?.more || 0);
+  const streaming = clients.filter(c => c.sessions.some(s => s.state === 'playing')).length;
+  const top = h('div', {class: 'tr-top'},
+    btn('internet', 'tr-inet', h('b', {text: 'Internet'}), h('span', {text: net?.ok ? `${visitors} visitor${visitors === 1 ? '' : 's'} to NPM sites · ${streaming} streaming` : net?.error || 'Waiting…'})),
+    h('div', {class: 'tr-node'}, h('b', {text: 'Home relay'}), h('span', {text: ts?.self?.relay ? 'DERP ' + ts.self.relay : '—'})));
+  const last = latest(), info = host?.info || {};
+  const pct = (direct, used, total, fallback) => num(direct) ?? (num(used) != null && num(total) ? used / total * 100 : num(fallback));
+  const load = num((Array.isArray(info.la) ? info.la : Array.isArray(last.la) ? last.la : [])[0]);
+  const total = ok ? ts.peers.reduce((t, p) => { const r = tnLatest(p.ip); return {i: t.i + r.i, o: t.o + r.o}; }, {i: 0, o: 0}) : null;
+  const hub = btn('self', 'tr-hub',
+    h('span', {}, name(ok ? 'good' : 'off', ts?.self?.name || SITE_NAME),
+      h('span', {text: 'This VPS' + (info.u != null ? ', up ' + dur(info.u) : '')}), h('span', {class: 'mono', text: ts?.self?.ip || '—'})),
+    h('span', {}, tnMeters([['CPU', num(last.cpu) ?? num(info.cpu)], ['Memory', pct(last.mp, last.mu, last.m, info.mp)], ['Disk', pct(last.dp, last.du, last.d, info.dp), 90]]),
+      h('span', {class: 'mono'}, total ? tnFlow(tnRateFmt(total.i), tnRateFmt(total.o)) : null, load != null ? `${total ? ' · ' : ''}load ${nf(load, 2)}` : null)));
+  const cells = devices.map(d => {
+    const level = d.trouble?.level, route = tnRouteText(d);
+    return h('div', {class: 'tr-cell', 'data-link': tnLineStyle(d.route), 'data-level': level || ''},
+      h('span', {class: 'tr-drop', 'aria-hidden': 'true'}),
+      btn(d.key, 'tr-card' + (d.route === 'nogrant' ? ' nogrant' : ''), name(tnDotState(d), d.name),
+        d.trouble ? h('span', {style: `color:var(${level === 'bad' ? '--critical' : '--warning'})`, text: d.trouble.text})
+          : h('span', {}, (d.os || '—') + ' ', h('span', {class: 'mono', text: d.ip || ''})),
+        h('span', {class: 'tr-foot'}, tnTreeFoot(d)),
+        h('span', {class: 'tr-route', text: d.ms == null || d.route === 'offline' ? route : `${route} · ${nf(d.ms, 0)} ms`})));
+  });
+  const legend = h('p', {class: 'tr-legend'}, [['solid', 'Direct'], ['dashed', 'Through a relay'], ['dotted', 'Offline or no grant']]
+    .map(([style, text]) => h('span', {}, h('i', {style: `border-top-style:${style}`, 'aria-hidden': 'true'}), text)));
+  box.replaceChildren(...[!ok && h('div', {class: 'empty', text: ts ? ts.error : 'Waiting for Tailscale…'}),
+    top, h('div', {class: 'tr-join', 'aria-hidden': 'true'}), h('div', {class: 'tr-stem', 'aria-hidden': 'true'}), hub,
+    cells.length && h('div', {class: 'tr-stem', 'aria-hidden': 'true'}), cells.length && h('div', {class: 'tr-grid'}, cells, legend)].filter(Boolean));
 }
 
 function tnSummary(ts, devices) {
@@ -1185,9 +1283,9 @@ function tnDrawTable() {
   const sub = (text, color) => h('div', {class: 'sub2', style: color ? `color:var(${color})` : '', text});
   devices.forEach(d => {
     const p = d.peer, a = d.admin, level = d.trouble?.level;
-    const dot = level || ((p ? p.online : a.connected) ? 'good' : 'off muted');
+    const state = tnDotState(d), dot = state === 'off' ? 'off muted' : state;
     const key = {keyExpiry: a ? a.expires : p.keyExpiry, expired: !a && p.expired}, days = keyDays(key);
-    const route = d.route === 'nogrant' ? 'no grant' : d.route === 'unknown' ? '—' : (p.online && tnPathText(p)) || d.route;
+    const route = tnRouteText(d);
     const series = (p && LIVE.tailnet?.rates?.[d.ip]) || [];
     const tr = h('tr', {title: 'Show details', tabindex: 0, 'data-k': 'peer:' + d.key, class: tnSel === d.key ? 'sel' : ''},
       h('td', null, h('span', {class: 'status ' + dot, text: d.name}),
@@ -1206,108 +1304,18 @@ function tnDrawTable() {
   });
 }
 
-function renderTailnet() { renderDrawer(); tnKeepFocus(CARDS.tailnet, () => { tnDrawTable(); tnDrawMap(); }); }
+function renderTailnet() { renderDrawer(); tnKeepFocus(CARDS.tailnet, () => { tnDrawTable(); renderTree(); tnDrawMap(); }); }
+// The US map view; the Devices view shows the network tree in its place.
 function tnDrawMap() {
   if (!CARDS.tailnet) return;
-  const svg = $('#tnSvg'), fig = $('#tnFig'), ts = LIVE?.tailscale;
-  fig.classList.toggle('us', tnView === 'map'); $('#tnExtra').replaceChildren();
-  const nk = $('#tnNetKey i'); if (nk) nk.style.borderTopColor = tnView === 'map' ? 'var(--s2)' : 'var(--s3)';   // the US view draws web visitors in orange
+  const svg = $('#tnSvg'), fig = $('#tnFig'), ts = LIVE?.tailscale, us = tnView === 'map';
+  fig.hidden = !us; $('#tnTree').hidden = us; CARDS.tailnet.querySelectorAll('.tn-key').forEach(k => { k.hidden = !us; });
+  $('#tnExtra').replaceChildren();
+  if (!us) { svg.replaceChildren(); tnDots = []; return; }
   const W = fig.clientWidth, H = fig.clientHeight; if (!W || !H) return;
   svg.replaceChildren(); tnDots = [];
   if (!ts?.ok) { el('text', {x: W / 2, y: H / 2, 'text-anchor': 'middle'}, svg).textContent = ts ? ts.error : 'Waiting for Tailscale…'; return; }
-  if (tnView === 'map') { renderTnUs(svg, W, H, ts); return; }
-  svg.setAttribute('aria-label', 'Tailnet map with ' + (ts.self?.name || SITE_NAME) + ' in the centre');
-  const peers = ts.peers, {order: tOrder, groups} = tnOrder(peers);
-  // Public visitors to the NPM sites (not on the tailnet), placed as one block opposite the home group
-  const nets = (LIVE?.internet?.ok ? LIVE.internet.clients : []).map(c => ({...c, id: 'net:' + c.ip, net: true}));
-  const order = tOrder.slice(), n = tOrder.length + nets.length, g0 = groups.length ? groups[0][1].length : 1;
-  if (nets.length) { const at = Math.max(g0, Math.min(tOrder.length, Math.round(n / 2 + (g0 - 1) / 2 - (nets.length - 1) / 2))); order.splice(at, 0, ...nets); }
-  const key = p => p.net ? p.id : p.ip;
-  const narrow = W < 520, nw = narrow ? 112 : 140, nh = 44, cx = W / 2, cy = H / 2;
-  const RX = Math.max(90, W / 2 - nw / 2 - 10), RY = Math.max(80, H / 2 - nh / 2 - 26);   // ellipse fills the box
-  const step = n ? 2 * Math.PI / n : 0;
-  tnPos = {self: {x: cx, y: cy}};
-  const rot = narrow && n % 2 === 0 ? step / 2 : 0;   // on phones keep nodes off the hub's left and right sides
-  order.forEach((p, i) => { const a = (i - (g0 - 1) / 2) * step + rot; tnPos[key(p)] = {x: cx + Math.cos(a) * RX, y: cy + Math.sin(a) * RY, a}; });
-  if (nets.length) {   // band + label behind the internet block
-    const as = nets.map(c => tnPos[c.id].a), a0 = Math.min(...as) - step * 0.32, a1 = Math.max(...as) + step * 0.32;
-    const pt = a => `${(cx + Math.cos(a) * RX).toFixed(1)},${(cy + Math.sin(a) * RY).toFixed(1)}`;
-    el('path', {d: `M${pt(a0)} A${RX},${RY} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${pt(a1)}`, fill: 'none', stroke: 'var(--s3)',
-      'stroke-width': nh + 18, 'stroke-linecap': 'round', opacity: .08}, svg);
-    const t = el('text', {x: 10, y: narrow ? H - 8 : 18}, svg); t.textContent = `Internet · via NPM · last ${Math.round((LIVE.internet.window || 600) / 60)} min` + (LIVE.internet.more ? ` (+${LIVE.internet.more} more)` : '');
-  }
-
-  // Shared-address bands behind grouped peers
-  groups.forEach(([addr, g]) => {
-    const as = g.map(p => tnPos[p.ip].a), a0 = Math.min(...as) - step * 0.32, a1 = Math.max(...as) + step * 0.32;
-    const pt = a => `${(cx + Math.cos(a) * RX).toFixed(1)},${(cy + Math.sin(a) * RY).toFixed(1)}`;
-    el('path', {d: `M${pt(a0)} A${RX},${RY} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${pt(a1)}`, fill: 'none', stroke: 'var(--grid)',
-      'stroke-width': nh + 18, 'stroke-linecap': 'round', opacity: .45}, svg);
-    const t = el('text', {x: W - 10, y: 18, 'text-anchor': 'end'}, svg); t.textContent = `${g.length} devices share public IP ${addr}`;
-  });
-
-  const maxTot = Math.max(1, ...peers.map(p => Math.max(p.rx, p.tx)));
-  const hub = tnPos.self, linkG = el('g', {}, svg), dotG = el('g', {}, svg);
-  nets.forEach(c => {
-    const b = tnPos[c.id], dx = b.x - hub.x, dy = b.y - hub.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
-    const r = c.rateOut, act = Date.now() / 1000 - c.lastSeen < 120 || c.sessions.some(x => x.state === 'playing');
-    const g = el('g', {class: 'lnk'}, linkG);
-    el('line', {x1: hub.x, y1: hub.y, x2: b.x, y2: b.y, stroke: act && !c.dc ? 'var(--s3)' : 'var(--axis)', 'stroke-width': act ? tnWidth(r) : 1.5,
-      'stroke-dasharray': act ? '1 0' : '4 5', 'stroke-linecap': 'round', opacity: tnSel === c.id ? 1 : c.dc ? .45 : .65}, g);
-    if (act && r > 0) { const k = Math.max(1, Math.min(6, Math.round(Math.log10(r + 1))));
-      for (let j = 0; j < k; j++) tnDots.push({ip: c.id, d: 'o', side: 0, t: j / k, v: .1 + Math.log10(r + 10) * .045,
-        el: el('circle', {r: 2.6, fill: c.dc ? 'var(--axis)' : 'var(--s3)', stroke: 'var(--surface)', 'stroke-width': 1}, dotG)}); }
-    el('line', {x1: hub.x, y1: hub.y, x2: b.x, y2: b.y, stroke: 'transparent', 'stroke-width': 18}, g);
-    if (act && !(narrow && L < 120)) { const off = 14 + tnWidth(r) / 2;
-      const t = el('text', {x: hub.x + dx * .55 + nx * off, y: hub.y + dy * .55 + ny * off + 4, 'text-anchor': Math.abs(dy) > Math.abs(dx) ? (nx > 0 ? 'start' : 'end') : 'middle'}, g);
-      t.textContent = tnMode === 'rate' ? `↑ ${tnRateFmt(r)}` : `↑ ${bytes(c.bytes)}`; }
-    onHover(g, e => showTip(e, c.name + ' ↔ ' + SITE_NAME + ' (public)', [[css('--s3'), tnRateFmt(r), 'sent (' + c.rateSource + ')'], [css('--axis'), bytes(c.bytes), 'last 10 min']]));
-    g.addEventListener('pointerleave', hideTip); g.addEventListener('click', () => tnSelect(c.id));
-  });
-  order.filter(p => !p.net).forEach(p => {
-    const b = tnPos[p.ip], dx = b.x - hub.x, dy = b.y - hub.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
-    const r = tnLatest(p.ip), on = p.online && p.conn !== 'idle', selp = tnSel === p.ip;
-    const g = el('g', {class: 'lnk'}, linkG);
-    if (!on) el('line', {x1: hub.x, y1: hub.y, x2: b.x, y2: b.y, stroke: 'var(--axis)', 'stroke-width': 1.5, 'stroke-dasharray': '4 5'}, g);
-    else [['i', 'var(--s1)', 1], ['o', 'var(--s3)', -1]].forEach(([d, c, side]) => {
-      const w = tnMode === 'rate' ? tnWidth(r[d]) : 1.5 + 10.5 * Math.sqrt((d === 'i' ? p.rx : p.tx) / maxTot);
-      el('line', {x1: hub.x + nx * 4 * side, y1: hub.y + ny * 4 * side, x2: b.x + nx * 4 * side, y2: b.y + ny * 4 * side,
-        stroke: c, 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-dasharray': tnPathDash(p, w), opacity: selp ? 1 : .65}, g);
-      if (r[d] > 0) { const k = Math.max(1, Math.min(6, Math.round(Math.log10(r[d] + 1))));
-        for (let j = 0; j < k; j++) tnDots.push({ip: p.ip, d, side, t: j / k, v: .1 + Math.log10(r[d] + 10) * .045,
-          el: el('circle', {r: 2.6, fill: c, stroke: 'var(--surface)', 'stroke-width': 1}, dotG)}); }
-    });
-    el('line', {x1: hub.x, y1: hub.y, x2: b.x, y2: b.y, stroke: 'transparent', 'stroke-width': 18}, g);
-    if (on && !(narrow && L < 120)) {
-      const lab = tnMode === 'rate' ? `↓ ${tnRateFmt(r.i)}  ↑ ${tnRateFmt(r.o)}` : `↓ ${bytes(p.rx)}  ↑ ${bytes(p.tx)}`;
-      const off = 14 + (tnMode === 'rate' ? tnWidth(Math.max(r.i, r.o)) : 12) / 2;   // keep labels clear of the lines
-      const t = el('text', {x: hub.x + dx * .55 + nx * off, y: hub.y + dy * .55 + ny * off + 4, 'text-anchor': Math.abs(dy) > Math.abs(dx) ? (nx > 0 ? 'start' : 'end') : 'middle'}, g); t.textContent = lab;
-    }
-    onHover(g, e => showTip(e, p.name + ' ↔ ' + SITE_NAME, on ? [[css('--s1'), tnRateFmt(r.i), 'received'], [css('--s3'), tnRateFmt(r.o), 'sent'],
-      [css('--axis'), bytes(p.rx + p.tx), 'since start'], [css('--axis'), tnPathText(p) || p.conn, 'path']] : [[css('--axis'), p.online ? 'idle' : 'offline', '']]));
-    g.addEventListener('pointerleave', hideTip); g.addEventListener('click', () => tnSelect(p.ip));
-  });
-
-  const node = (id, x, y, w, ht, title, sub, cls, dot) => {
-    const g = el('g', {class: 'node ' + cls + (tnSel === id ? ' sel' : ''), tabindex: 0, role: 'button', 'aria-label': title, 'data-k': 'map:' + id}, svg);
-    el('rect', {x: x - w / 2, y: y - ht / 2, width: w, height: ht, rx: 9}, g);
-    const tx = dot ? x - w / 2 + 23 : x, anchor = dot ? 'start' : 'middle';
-    if (dot) el('circle', {cx: x - w / 2 + 13, cy: y - 6, r: 4, fill: dot}, g);
-    const a = el('text', {class: 'nm', x: tx, y: y - 2, 'text-anchor': anchor}, g); a.textContent = title;
-    const b = el('text', {x: tx, y: y + 14, 'text-anchor': anchor, style: 'font-size:11px'}, g); b.textContent = sub;
-    g.addEventListener('click', () => tnSelect(id));
-    g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tnSelect(id); } });
-  };
-  node('self', hub.x, hub.y, narrow ? 116 : 132, 52, ts.self?.name || SITE_NAME, ts.self?.ip || '', 'hub', null);
-  const clip = (s, k) => s.length > k ? s.slice(0, k - 1) + '…' : s;
-  nets.forEach(c => { const b = tnPos[c.id], play = c.sessions.find(x => x.state === 'playing');
-    node(c.id, b.x, b.y, nw, nh, clip(c.name, narrow ? 13 : 17), play ? `▶ ${play.server}` : c.home ? 'home · public' : c.dc ? 'likely bot / VPN' : clip(c.ip, narrow ? 15 : 19),
-      'peer net' + (c.dc ? ' dc' : ''), play ? 'var(--s3)' : c.dc ? 'var(--axis)' : Date.now() / 1000 - c.lastSeen < 120 ? 'var(--good)' : 'var(--axis)'); });
-  order.filter(p => !p.net).forEach(p => { const b = tnPos[p.ip];
-    node(p.ip, b.x, b.y, nw, nh, clip(p.name, narrow ? 13 : 17), !p.online ? 'offline' : tnPathText(p) || p.conn,
-      'peer', p.online ? (p.conn === 'idle' ? 'var(--axis)' : 'var(--good)') : 'var(--axis)'); });
-
-  tnPlace(0); tnAnimate();
+  renderTnUs(svg, W, H, ts);
 }
 
 // lines: [value of a [t, received, sent] sample, colour]
@@ -1409,7 +1417,7 @@ function tnPlace(dt) {
 function tnAnimate() {
   if (tnRaf || tnReduce.matches || !tnDots.length) return;
   const step = t => { tnRaf = 0;
-    if (document.hidden || !CARDS.tailnet?.offsetParent) { tnLast = 0; return; }   // stop when the card is not on screen; renderTailnet restarts it
+    if (document.hidden || !tnDots.length || !CARDS.tailnet?.offsetParent) { tnLast = 0; return; }   // stop when the card is not on screen; renderTailnet restarts it
     tnPlace(tnLast ? Math.min(.05, (t - tnLast) / 1000) : 0); tnLast = t; tnRaf = requestAnimationFrame(step); };
   tnRaf = requestAnimationFrame(step);
 }
