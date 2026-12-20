@@ -1237,7 +1237,7 @@ function renderTree() {
   const total = ok ? ts.peers.reduce((t, p) => { const r = tnLatest(p.ip); return {i: t.i + r.i, o: t.o + r.o}; }, {i: 0, o: 0}) : null;
   const hub = btn('self', 'tr-hub',
     h('span', {}, name(ok ? 'good' : 'off', ts?.self?.name || SITE_NAME),
-      h('span', {text: 'This VPS' + (info.u != null ? ', up ' + dur(info.u) : '')}), h('span', {class: 'mono', text: ts?.self?.ip || '—'})),
+      h('span', {text: 'This VPS' + (hostUp && info.u != null ? ', up ' + dur(info.u) : '')}), h('span', {class: 'mono', text: ts?.self?.ip || '—'})),
     h('span', {}, hostUp ? tnMeters([['CPU', num(last.cpu) ?? num(info.cpu)], ['Memory', pct(last.mp, last.mu, last.m, info.mp)], ['Disk', pct(last.dp, last.du, last.d, info.dp), 90]]) : null,
       h('span', {class: 'mono'}, total ? tnFlow(tnRateFmt(total.i), tnRateFmt(total.o)) : null, hostUp && load != null ? `${total ? ' · ' : ''}load ${nf(load, 2)}` : null)));
   const cells = devices.map(d => {
