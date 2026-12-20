@@ -190,6 +190,7 @@ td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; 
 .tr-up:last-child::after { right: 50%; }
 .tr-updrop { position: absolute; bottom: 0; left: calc(50% - 1px); height: 24px; border-left: 2px solid var(--axis); }
 .tr-visitor > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 641px) and (max-width: 1099.98px) { .tr-up:has(.tr-visitor):nth-child(n+4) { display: none; } }   /* two visitor cards fit; the rest are in the Internet panel */
 .tr-stem { width: 2px; height: 24px; margin: 0 auto; background: var(--axis); }
 #tnTree .tr-hub { width: min(480px, 100%); margin: 0 auto; flex-direction: row; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 20px; padding: 12px 16px; background: var(--wash); }
 .tr-hub > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -1254,8 +1255,9 @@ function renderTree() {
     const s = c.sessions.find(x => x.state === 'playing') || c.sessions[0];
     const card = btn('net:' + c.ip, 'tr-visitor', name(s?.state === 'playing' ? 'good' : 'off', c.name),
       h('span', {text: s?.title || 'Browsing'}),
-      h('span', {}, s ? `${s.server} · ${s.state}` : c.home ? 'home' : 'web', ' · ', h('span', {class: 'tr-tx', text: '↑ ' + tnRateFmt(c.rateOut)})));
-    if (s?.title) card.title = s.title + ' · show details';
+      h('span', {text: s ? `${s.server} · ${s.state}` : c.home ? 'home' : 'web'}),
+      h('span', {class: 'tr-foot tr-tx', text: '↑ ' + tnRateFmt(c.rateOut)}));   // own line: a narrow card never cuts the rate
+    card.title = [c.name, s?.title].filter(Boolean).join(' · ') + ' · show details';
     return up(card);
   });
   const top = h('div', {class: 'tr-top'},
@@ -1337,8 +1339,8 @@ function tnDrawTable() {
 
 function renderTailnet() { renderDrawer(); const dots = tnDots; tnKeepFocus(CARDS.tailnet, () => { tnDrawTable(); renderTree(); tnDrawMap(); });
   if (tnView !== 'map') tnTreeDots(dots); }
-// Tree view: each busy device's connector lights up (colour of the larger direction, wider when faster) and dots run
-// along it (blue up = received, green down = sent). `before` are the previous dots, so a redraw does not restart them.
+// Tree view: each busy device's or visitor's connector lights up (colour of the larger direction, wider when faster) and
+// dots run along it (blue toward the VPS = received, green away from it = sent). `before` are the previous dots, so a redraw does not restart them.
 function tnTreeDots(before) {
   const box = $('#tnTree'), hub = box?.querySelector('.tr-hub');
   tnDots = []; tnPos = {self: {}};
