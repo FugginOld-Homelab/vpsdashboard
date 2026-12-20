@@ -1,0 +1,11 @@
+[Unit]
+Description=Update the VPS Dashboard from the repo (Dashboard code buttons)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpsdash-dashupdate
+TimeoutStartSec=20min
+# Its own unit, so recreating the dashboard container mid-update can't kill it.
+KillMode=process

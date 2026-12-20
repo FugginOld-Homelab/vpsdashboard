@@ -18,7 +18,8 @@ HOME_IP = ENV("HOME_IP", "")   # your home public IP, labelled "home" (optional)
 TAILNET = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
 UNITS = ["hostfw.service", "crowdsec.service", "crowdsec-firewall-bouncer.service", "tailscaled.service",
          "docker.service", "ssh.service", "vpsdash-backup.timer", "apt-daily-upgrade.timer",
-         "vpsdash-alerts.timer", "vpsdash-upgrade.path", "vpsdash-reboot.path", "vpsdash-restore-test.timer"]
+         "vpsdash-alerts.timer", "vpsdash-upgrade.path", "vpsdash-reboot.path", "vpsdash-restore-test.timer",
+         "vpsdash-heartbeat.timer", "vpsdash-dashupdate.path"]
 UNITS = ENV("UNITS", " ".join(UNITS)).split()
 # optional parts (install.sh flags): only watch the vpsdash units that are installed
 UNITS = [u for u in UNITS if not u.startswith("vpsdash-") or os.path.exists("/etc/systemd/system/" + u)]
@@ -94,7 +95,9 @@ def collect_maintenance():
     try:
         with open("/var/log/unattended-upgrades/unattended-upgrades.log", errors="replace") as f:
             lines = f.readlines()[-4000:]
-        pending = None
+        # apt-daily's download-only check also logs "Starting ..." but never a result, so a run only
+        # counts once it logs one; an unfinished one counts as running only while apt-daily-upgrade is.
+        pending, start = None, None
         for l in lines:
             m = re.match(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ (\w+) (.*)$", l.rstrip())
             if not m:
@@ -102,17 +105,19 @@ def collect_maintenance():
             t, lvl, msg = m.groups()
             when = dt.datetime.strptime(t, "%Y-%m-%d %H:%M:%S").astimezone().isoformat()
             if msg.startswith("Starting unattended upgrades script"):
-                uu["lastRun"], uu["lastResult"], pending = when, "running or interrupted", None
+                start, pending = when, None
             elif msg.startswith("Packages that will be upgraded:"):
                 pending = (when, msg.split(":", 1)[1].split())
             elif msg.startswith("All upgrades installed"):
-                uu["lastResult"] = "installed"
+                uu["lastRun"], uu["lastResult"] = start or when, "installed"
                 if pending:
                     uu["lastInstall"], uu["lastInstallPkgs"] = pending
             elif msg.startswith("No packages found"):
-                uu["lastResult"] = "nothing to install"
+                uu["lastRun"], uu["lastResult"] = start or when, "nothing to install"
             elif lvl in ("ERROR", "CRITICAL"):
-                uu["lastResult"] = "error: " + msg[:160]
+                uu["lastRun"], uu["lastResult"] = start or when, "error: " + msg[:160]
+        if start and start != uu["lastRun"] and run(["systemctl", "is-active", "--quiet", "apt-daily-upgrade.service"])[0] == 0:
+            uu["lastRun"], uu["lastResult"] = start, "running"
     except OSError:
         pass
     out["unattended"] = uu
@@ -415,8 +420,27 @@ def collect_dockwatch(old=None):
             images.append({"container": c["Name"].lstrip("/"), "image": c.get("Config", {}).get("Image"),
                            "imageId": c["Image"].split(":")[-1][:12], "imageCreated": i.get("Created"),
                            "containerCreated": c.get("Created"),
-                           "watched": labels.get("com.centurylinklabs.watchtower.enable", labels.get("dockwatch.enable", "true")) != "false"})
+                           "watched": labels.get("com.centurylinklabs.dockwatch.enable", "true").lower() != "false",
+                           "monitorOnly": labels.get("com.centurylinklabs.dockwatch.monitor-only", "").lower() == "true"})
     out["images"] = sorted(images, key=lambda x: x["container"])
+    # monitor-only containers: Dockwatch logs "Found new" but leaves them alone. Those are updates
+    # waiting for a hand-made update (Dockge "Update" / compose pull + up), not replacements.
+    mo = {i["image"]: i for i in images if i["monitorOnly"]}
+    norm = lambda n: re.sub(r"^(docker\.io/)?(library/)?", "", n or "")
+    mo = {norm(k): v for k, v in mo.items()}
+    waiting = {}
+    for u in out["updates"]:
+        i = mo.get(norm(u.get("image")))
+        if i and (u.get("t") or "")[:19] <= (i.get("containerCreated") or "")[:19]:
+            continue
+        if i and u.get("id") and u["id"][:12] != i["imageId"]:
+            waiting[i["container"]] = {"container": i["container"], "image": i["image"], "id": u["id"], "t": u["t"]}
+        elif i:
+            waiting.pop(i["container"], None)
+    out["available"] = sorted(waiting.values(), key=lambda x: x["container"])
+    # finds logged before the container was (re)created as monitor-only were real replacements: keep those
+    since = lambda u, i: (u.get("t") or "")[:19] > (i.get("containerCreated") or "")[:19]
+    out["updates"] = [u for u in out["updates"] if not (mo.get(norm(u.get("image"))) and since(u, mo[norm(u.get("image"))]))]
     out["ok"] = True
     out["collectedAt"] = ts_iso(time.time())
     return out
@@ -526,7 +550,87 @@ def collect_tailnet(old, old_raw, now):
                 hist = ((lat.get(ip) or {}).get("hist") or [])[-59:] + [[round(now), r["ms"]]]
                 lat[ip] = {**r, "at": round(now), "hist": hist}
     out["latency"] = lat
+    try:
+        out["geo"] = _tn_geo(peers, old.get("geo") or {}, now)
+    except Exception as e:
+        out["geo"] = {"error": f"{type(e).__name__}: {str(e)[:120]}"}
     return out, new_raw
+
+
+# Cloud/hosting networks: a "phone" browsing from one of these is almost always a bot, a scanner or a VPN.
+# Not listed on purpose: Cloudflare, Fastly and Akamai's CDN (AS36183), which carry iCloud Private Relay, i.e. real iPhones.
+_HOSTING = [(re.compile(rx, re.I), name) for rx, name in [
+    (r"^AMAZON", "AWS"), (r"^MICROSOFT", "Azure"), (r"^GOOGLE-CLOUD|^GOOGLE$", "Google Cloud"),
+    (r"DIGITALOCEAN", "DigitalOcean"), (r"^OVH", "OVH"), (r"HETZNER", "Hetzner"),
+    (r"LINODE|Akamai Connected Cloud", "Linode"), (r"VULTR|Constant Company|CHOOPA", "Vultr"),
+    (r"^ORACLE", "Oracle Cloud"), (r"ALIBABA|Alibaba", "Alibaba Cloud"), (r"TENCENT", "Tencent Cloud"),
+    (r"Contabo", "Contabo"), (r"Scaleway|^Online S\.a\.s", "Scaleway"), (r"LEASEWEB", "Leaseweb"),
+    (r"M247", "M247"), (r"Datacamp|CDN77", "DataCamp"), (r"COLOCROSSING", "ColoCrossing"),
+    (r"IONOS", "IONOS"), (r"Hostinger", "Hostinger"), (r"Psychz", "Psychz"), (r"Zenlayer", "Zenlayer"),
+    (r"G-Core|Gcore", "Gcore"), (r"HostRoyale", "HostRoyale"), (r"Censys", "Censys"), (r"Shodan", "Shodan"),
+    (r"1&1", "IONOS"), (r"Kamatera", "Kamatera"), (r"HOSTWINDS", "Hostwinds"), (r"HURRICANE", "Hurricane Electric"),
+    (r"IP Volume", "IP Volume"), (r"ONYPHE", "Onyphe"), (r"Modat", "Modat"), (r"Driftnet", "Driftnet"), (r"Pfcloud", "Pfcloud"),
+    (r"Tube-Hosting", "Tube-Hosting"), (r"Techoff", "Techoff"), (r"Alsycon", "Alsycon"), (r"HYONIX", "Hyonix"), (r"^ADVIN", "Advin"),
+    (r"Unmanaged Ltd", "Unmanaged"), (r"Proton66", "Proton66"), (r"NETIFACE", "Netiface"),
+]]
+
+
+def _hosting(org):
+    if not org:
+        return None
+    return next((name for rx, name in _HOSTING if rx.search(org)), None)
+
+
+def _geo_place(city, ip):
+    """GeoIP of one address: {lat, lon, place, cc, acc} or None. The home IP is labelled Home, at HOME_LATLON if set."""
+    home = bool(HOME_IP) and ip == HOME_IP
+    if home and HOME_LATLON:
+        return {"lat": HOME_LATLON[0], "lon": HOME_LATLON[1], "place": "Home", "cc": None, "home": True}
+    g = city.get(ip) or {}
+    loc = g.get("location") or {}
+    if loc.get("latitude") is None:
+        return None
+    c = g.get("country") or g.get("registered_country") or {}
+    cc = c.get("iso_code")
+    if home:
+        return {"lat": round(loc["latitude"], 2), "lon": round(loc["longitude"], 2), "place": "Home", "cc": cc, "home": True}
+    region = (g.get("subdivisions") or [{}])[0].get("iso_code") if cc == "US" else (c.get("names") or {}).get("en")
+    place = ", ".join(x for x in (((g.get("city") or {}).get("names") or {}).get("en"), region) if x) or cc or "?"
+    return {"lat": round(loc["latitude"], 2), "lon": round(loc["longitude"], 2), "place": place, "cc": cc, "acc": loc.get("accuracy_radius")}
+
+
+def _tn_geo(peers, old, now):
+    """Where each tailnet peer is, for the tailnet map's US view: GeoIP of its public WireGuard endpoint
+    (CurAddr when direct, else the first public address it advertises). A peer with no public address
+    keeps its last known place for 7 days."""
+    import maxminddb
+    city = maxminddb.open_database(GEO_DB)
+    oldp = old.get("peers") or {}
+    home = _geo_place(city, HOME_IP) if HOME_IP else None
+    out = {"self": _geo_place(city, VPS_IP) if VPS_IP else None,
+           "home": {"lat": home["lat"], "lon": home["lon"]} if home else None, "peers": {}}
+    for p in peers:
+        ips = p.get("TailscaleIPs") or []
+        if not ips:
+            continue
+        cur = p.get("CurAddr") or ""
+        pub = None
+        for a in [cur] + list(p.get("Addrs") or []):
+            host = a.rsplit(":", 1)[0].strip("[]") if a else ""
+            try:
+                if host and ipaddress.ip_address(host).is_global:
+                    pub = host
+                    break
+            except ValueError:
+                continue
+        r = _geo_place(city, pub) if pub else None
+        if r:
+            r.update(ip=pub, src="direct" if cur and cur.rsplit(":", 1)[0].strip("[]") == pub else "advertised", at=round(now))
+        elif (oldp.get(ips[0]) or {}).get("at", 0) > now - 7 * 86400:
+            r = {**oldp[ips[0]], "src": "last known"}
+        if r:
+            out["peers"][ips[0]] = r
+    return out
 
 
 # ---------------- Geo map of everything CrowdSec reads (NPM logs + sshd), refreshed every 10 min ----------------
@@ -733,6 +837,14 @@ def collect_geo():
                 pt["ipl"].append({"ip": ip, "org": org, "cls": cls, "req": r["req"], "ssh": r["ssh"], "alerts": r["alerts"],
                                   "scen": sorted(x for x in r["scen"] if x)[:3], "banned": is_banned, "last": round(r["last"]),
                                   "home": ip == HOME_IP})
+    recent = {}   # last 24 h: ip -> [lat, lon, place, cc, asOrg, hosting provider or None], for the tailnet map (internet clients)
+    for ip, r in ips.items():
+        if r["req"][0]:
+            g = _geo_place(city, ip) or {}
+            org = ((asn.get(ip) if asn else None) or {}).get("autonomous_system_organization")
+            dc = _hosting(org)
+            if g or org:
+                recent[ip] = [g.get("lat"), g.get("lon"), g.get("place"), g.get("cc"), org, dc]
     out_pts = []
     for pt in points.values():
         rank = {c: k for k, c in enumerate(_CLS_ORDER)}
@@ -744,6 +856,7 @@ def collect_geo():
             "countries": sorted(countries.values(), key=lambda c: -sum(c["w"].get("30d", {}).get("ips", {}).values())),
             "unknown": dict(zip([w for w, _ in WINDOWS], unknown)), "bannedNow": len(banned),
             "markers": {"vps": [vps.get("latitude"), vps.get("longitude")], "home": list(HOME_LATLON) if HOME_LATLON else _home_geo(city)},
+            "recent": recent,
             "geoDbBuilt": city.metadata().build_epoch}
 
 
@@ -958,7 +1071,8 @@ def collect_repo_sync(old):
     out = {"repo": sync["repo"], "commit": sync["commit"][:7], "syncedAt": sync.get("syncedAt"),
            "pending": sync.get("pending") or [], "localChanged": changed}
     gh = old.get("github") if old.get("commit") == out["commit"] else None
-    if gh and time.time() - gh.get("checkedAt", 0) < RS_GH_EVERY and not gh.get("error"):
+    # --repo-sync (Check GitHub now) always asks GitHub; otherwise its answer is reused for RS_GH_EVERY
+    if gh and time.time() - gh.get("checkedAt", 0) < RS_GH_EVERY and not gh.get("error") and "--repo-sync" not in sys.argv:
         out["github"] = gh
     else:
         try:
@@ -978,6 +1092,121 @@ def collect_repo_sync(old):
         except Exception as e:
             out["github"] = {**(gh or old.get("github") or {}), "checkedAt": time.time(), "error": f"{type(e).__name__}: {str(e)[:100]}"}
     return out
+
+
+# ---------------- Tailscale admin API, read-only (every 10 min): every device on the tailnet + the policy file ----------------
+# OAuth client with scopes devices:core:read and policy_file:read, in root-only TSA_ENV. The secret never leaves this script;
+# status.json gets device facts, tspolicy.json the policy text and its change history (both 0644, no secrets).
+TSA_ENV = "/etc/vpsdash-tsapi/env"
+TSA_EVERY = 600
+TSA_API = "https://api.tailscale.com/api/v2"
+TSA_POLICY = os.path.join(OUT_DIR, "tspolicy.json")
+TSA_VERSIONS = 20
+TSA_EVENT_DAYS = 30
+
+
+def _tsa_env():
+    env = {}
+    with open(TSA_ENV) as f:
+        for line in f:
+            if "=" in line and not line.lstrip().startswith("#"):
+                k, v = line.strip().split("=", 1)
+                env[k.strip()] = v.strip().strip('"').strip("'")
+    return env
+
+
+def _tsa_get(url, token, accept="application/json"):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": accept, "User-Agent": "vpsdash-hoststatus"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.read().decode(), r.headers.get("ETag")
+
+
+def _tsa_time(s):
+    return None if not s or s.startswith("0001-") else s
+
+
+def collect_tsadmin(old):
+    import hashlib, urllib.parse, urllib.request, urllib.error, difflib
+    if not os.path.exists(TSA_ENV):
+        return {"configured": False, "error": f"not set up: no {TSA_ENV}"}
+    env = _tsa_env()
+    tailnet = urllib.parse.quote(env.get("TS_TAILNET") or "-", safe="-.@")
+    body = urllib.parse.urlencode({"client_id": env.get("TS_OAUTH_CLIENT_ID", ""), "client_secret": env.get("TS_OAUTH_CLIENT_SECRET", "")}).encode()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"{TSA_API}/oauth/token", data=body, headers={"User-Agent": "vpsdash-hoststatus"}), timeout=20) as r:
+            tok = json.load(r)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"OAuth token request refused (HTTP {e.code}): check the client ID/secret in {TSA_ENV}") from None
+    token, scopes = tok["access_token"], tok.get("scope", "")
+    now = time.time()
+    errors = []
+    # devices
+    try:
+        raw, _ = _tsa_get(f"{TSA_API}/tailnet/{tailnet}/devices?fields=all", token)
+        devs = json.loads(raw).get("devices") or []
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"devices: HTTP {e.code}" + (" (the OAuth client needs the devices:core:read scope)" if e.code == 403 else "")) from None
+    devices = []
+    for d in devs:
+        routes = d.get("advertisedRoutes") or []
+        devices.append({"id": d.get("nodeId") or d.get("id"), "name": (d.get("name") or "").split(".")[0] or d.get("hostname"),
+                        "host": d.get("hostname"), "ip": next((a for a in d.get("addresses") or [] if "." in a), None),
+                        "os": d.get("os"), "user": None if d.get("tags") else d.get("user"), "tags": d.get("tags") or [],
+                        "version": (d.get("clientVersion") or "").split("-")[0] or None, "updateAvailable": bool(d.get("updateAvailable")),
+                        "created": _tsa_time(d.get("created")), "lastSeen": _tsa_time(d.get("lastSeen")),
+                        "connected": bool(d.get("connectedToControl")), "authorized": d.get("authorized", True) is not False,
+                        "keyExpiryDisabled": bool(d.get("keyExpiryDisabled")), "expires": None if d.get("keyExpiryDisabled") else _tsa_time(d.get("expires")),
+                        "external": bool(d.get("isExternal")), "blocksIncoming": bool(d.get("blocksIncomingConnections")),
+                        "exitNode": any(r in ("0.0.0.0/0", "::/0") for r in routes),
+                        "routes": [r for r in routes if r not in ("0.0.0.0/0", "::/0")],
+                        "routesPending": sorted(set(routes) - set(d.get("enabledRoutes") or []))})
+    devices.sort(key=lambda x: (not x["connected"], (x["name"] or "").lower()))
+    # joined / removed devices (first run only records what exists)
+    events = [e for e in old.get("events") or [] if e["t"] >= now - TSA_EVENT_DAYS * 86400]
+    known = old.get("_known")
+    cur = {d["id"]: d["name"] for d in devices}
+    if known is not None:
+        for i, n in cur.items():
+            if i not in known:
+                d = next(x for x in devices if x["id"] == i)
+                events.append({"t": now, "kind": "joined", "id": i, "name": n,
+                               "detail": ", ".join(filter(None, [d["os"], d["user"] or " ".join(d["tags"]), "needs approval" if not d["authorized"] else None]))})
+        for i, n in known.items():
+            if i not in cur:
+                events.append({"t": now, "kind": "removed", "id": i, "name": n, "detail": ""})
+    # policy file: keep the text and a diff per change in TSA_POLICY
+    pol = {}
+    try:
+        text, etag = _tsa_get(f"{TSA_API}/tailnet/{tailnet}/acl", token, "application/hujson")
+        h = hashlib.sha256(text.encode()).hexdigest()[:12]
+        try:
+            with open(TSA_POLICY) as f:
+                store = json.load(f)
+        except (OSError, ValueError):
+            store = {}
+        prev = store.get("current")
+        if not prev or prev.get("hash") != h:
+            diff = list(difflib.unified_diff(prev["text"].splitlines(), text.splitlines(), "before", "after", lineterm="", n=2)) if prev else []
+            ver = {"t": now, "hash": h, "first": not prev, "diff": diff[2:],
+                   "added": sum(l.startswith("+") and not l.startswith("+++") for l in diff),
+                   "removed": sum(l.startswith("-") and not l.startswith("---") for l in diff)}
+            store = {"current": {"t": now, "hash": h, "text": text}, "versions": ([ver] + (store.get("versions") or []))[:TSA_VERSIONS]}
+            tmp = TSA_POLICY + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(store, f)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, TSA_POLICY)
+            if prev:
+                events.append({"t": now, "kind": "policy", "name": "policy file", "detail": f"+{ver['added']} / -{ver['removed']} lines", "hash": h})
+        pol = {"ok": True, "hash": h, "lines": text.count("\n") + 1, "changedAt": store["versions"][0]["t"],
+               "firstSeen": store["versions"][-1]["t"] if store["versions"][-1].get("first") else None,
+               "versions": [{k: v for k, v in x.items() if k != "diff"} for x in store["versions"]]}
+    except urllib.error.HTTPError as e:
+        pol = {"ok": False, "error": f"HTTP {e.code}" + (" (the OAuth client needs the policy_file:read scope)" if e.code == 403 else "")}
+        errors.append("policy " + pol["error"])
+    return {"configured": True, "checkedAt": now, "scopes": scopes, "devices": devices, "policy": pol,
+            "events": events[-200:], "_known": cur, **({"errors": errors} if errors else {})}
 
 
 # ---------------- Activity timeline (timeline.json, every 2 min): what changed and when, last 7 days ----------------
@@ -1200,6 +1429,11 @@ def collect_timeline(st):
                 continue
             if t >= since:
                 ev.append({"t": t, "cat": "container", "sev": "bad", "title": f"Dockwatch: {s['failed']} update(s) failed", "detail": "docker attach dockwatch / docker logs dockwatch"})
+    for e in (st.get("tsAdmin") or {}).get("events") or []:
+        if e["t"] >= since:
+            title = {"joined": f"Device joined the tailnet: {e['name']}", "removed": f"Device removed from the tailnet: {e['name']}",
+                     "policy": "Tailnet policy file changed"}.get(e["kind"], e["name"])
+            ev.append({"t": e["t"], "cat": "tailnet", "sev": "warn" if e["kind"] in ("joined", "policy") else "info", "title": title, "detail": e.get("detail") or ""})
     ev.sort(key=lambda e: -e["t"])
     return {"ok": True, "generatedAt": now, "days": TL_DAYS, "events": ev[:600], **({"errors": errors} if errors else {})}
 
@@ -1215,7 +1449,7 @@ def main():
     now = time.time()
     st = {"generatedAt": now}
     m_old = old.get("maintenance") or {}
-    if m_old.get("ok") and m_old.get("_key") == apt_key() and now - old.get("_maintAt", 0) < 600:
+    if m_old.get("ok") and m_old.get("_key") == apt_key() and now - old.get("_maintAt", 0) < 600 and "--maintenance" not in sys.argv:
         st["maintenance"], st["_maintAt"] = m_old, old["_maintAt"]
     else:
         st["maintenance"] = {**safe(collect_maintenance), "_key": apt_key()}
@@ -1259,6 +1493,24 @@ def main():
         def repo_sync():
             return collect_repo_sync(rs_old if rs_old.get("ok") else {})
         st["repoSync"], st["_rsAt"] = {**safe(repo_sync), "_syncM": sync_m}, now
+    ta_old = old.get("tsAdmin") or {}
+    try:
+        env_m = os.path.getmtime(TSA_ENV)
+    except OSError:
+        env_m = None
+    if ta_old.get("configured") is not None and now - old.get("_taAt", 0) < (TSA_EVERY if ta_old.get("ok") else 300) \
+            and ta_old.get("_envM") == env_m and "--tsadmin" not in sys.argv:
+        st["tsAdmin"], st["_taAt"] = ta_old, old["_taAt"]
+    else:
+        def tsadmin():
+            return collect_tsadmin(ta_old)
+        res = safe(tsadmin)
+        if not res["ok"]:   # keep the last good data (and the known-device list) when a check fails
+            res = {**{k: v for k, v in ta_old.items() if k not in ("ok", "error")}, "ok": False, "error": res["error"],
+                   "configured": ta_old.get("configured", True) if env_m else False}
+        elif not res.get("configured"):
+            res["ok"] = False
+        st["tsAdmin"], st["_taAt"] = {**res, "_envM": env_m}, now
     dd_old = old.get("dockerDisk") or {}
     if dd_old.get("ok") and now - old.get("_ddAt", 0) < DD_EVERY and "--docker-disk" not in sys.argv:
         st["dockerDisk"], st["_ddAt"] = dd_old, old["_ddAt"]

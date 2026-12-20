@@ -46,6 +46,10 @@ DOCKWATCH_URL = os.environ.get("DOCKWATCH_URL", "http://127.0.0.1:8097").rstrip(
 DOCKWATCH_TOKEN = os.environ.get("DOCKWATCH_API_TOKEN", "")   # writable by uid 65534; a root .path unit watches it
 TRAFFIC_DAYS = 14
 STATIC = os.path.join(os.path.dirname(__file__), "static")
+# Login gate for the action buttons (Update, Reboot, Check now, Dashboard code). tailscale serve deletes any
+# Tailscale-User-Login a client sends and sets it from WhoIs for user-owned devices, so only it can vouch for a login.
+# Empty = nobody may act (fail closed). Comma-separated tailnet logins, set in .env.
+ADMIN_LOGINS = {x.strip().lower() for x in os.environ.get("ADMIN_LOGINS", "").split(",") if x.strip()}
 
 
 def _req(url, headers=None, body=None, timeout=8):
@@ -348,16 +352,21 @@ class _UnixHTTP(http.client.HTTPConnection):
 
 def _ts_peer(p):
     dns = (p.get("DNSName") or "").rstrip(".")
-    active, direct = bool(p.get("Active")), bool(p.get("CurAddr"))
-    conn = ("direct" if direct else f"relay {p.get('Relay') or ''}".strip()) if active else "idle"
+    active, direct, prelay = bool(p.get("Active")), bool(p.get("CurAddr")), p.get("PeerRelay") or ""
+    # path type: direct UDP, a Tailscale peer relay (PeerRelay = "ip:port:vni:N"), or a DERP server
+    path = ("direct" if direct else "peer-relay" if prelay else "derp") if active else None
+    conn = {"direct": "direct", "peer-relay": "peer relay", "derp": f"relay {p.get('Relay') or ''}".strip(), None: "idle"}[path]
     last = p.get("LastSeen") or ""
     hs = p.get("LastHandshake") or ""
     return {"name": dns.split(".")[0] or p.get("HostName"), "host": p.get("HostName"),
             "ip": (p.get("TailscaleIPs") or [""])[0], "os": p.get("OS"), "online": bool(p.get("Online")),
             "conn": conn, "rx": p.get("RxBytes") or 0, "tx": p.get("TxBytes") or 0,
             "endpoint": p.get("CurAddr") or None, "relay": p.get("Relay") or None,
+            "path": path, "peerRelay": prelay.split(":vni:")[0] or None,
             "lastHandshake": None if hs.startswith("0001") else hs,
-            "lastSeen": None if last.startswith("0001") else last, "exitNode": bool(p.get("ExitNode"))}
+            "lastSeen": None if last.startswith("0001") else last, "exitNode": bool(p.get("ExitNode")),
+            # KeyExpiry is absent when expiry is disabled for the node (and on tagged nodes)
+            "keyExpiry": p.get("KeyExpiry") or None, "expired": bool(p.get("Expired")), "tags": p.get("Tags") or []}
 
 
 def _ts_status():
@@ -467,7 +476,8 @@ def fetch_host():
            "protection": clean(st.get("protection")), "ssh": clean(st.get("ssh")), "dockwatch": clean(st.get("dockwatch")),
            "exposure": clean(st.get("exposure")), "tailnet": clean(st.get("tailnet")), "pqcheck": clean(st.get("pqcheck")),
            "containers": clean(st.get("containers")), "dockerDisk": clean(st.get("dockerDisk")),
-           "repoSync": clean(st.get("repoSync")), "tsServe": clean(st.get("tsServe"))}
+           "repoSync": clean(st.get("repoSync")), "tsServe": clean(st.get("tsServe")),
+           "tsAdmin": clean(st.get("tsAdmin"))}   # Tailscale admin API (collect_tsadmin), read-only
     # Tailnet grant audit, written every 6 h by the root timer vpsdash-netaudit
     try:
         with open(os.path.join(os.path.dirname(HOST_STATUS), "netaudit.json")) as f:
@@ -480,6 +490,7 @@ def fetch_host():
         out["netaudit"] = {"ok": False, "error": f"Tailnet audit unreadable: {type(e).__name__}"}
     out["upgrade"] = upgrade_status()
     out["reboot"] = reboot_status()
+    out["dashUpdate"] = dashupdate_status()
     out["dockwatchRun"] = {**_dw_run, "available": bool(DOCKWATCH_TOKEN)}
     if age >= 300:
         out["error"] = f"Host status is {int(age // 60)} min old: check vpsdash-hoststatus.timer"
@@ -601,6 +612,48 @@ def request_reboot(by):
         return 409, {"ok": False, "error": "A reboot is already queued"}
     with os.fdopen(fd, "w") as f:
         json.dump({"at": time.time(), "by": by}, f)
+    hoststatus.at = 0
+    return 202, {"ok": True}
+
+
+# ---------------- Dashboard code buttons: a request file for the root vpsdash-dashupdate.path unit ----------------
+DASHUPDATE_REQ = os.path.join(ACTIONS_DIR, "dashupdate.request")
+DASHUPDATE_MODES = ("check", "update", "keep-local", "clear")
+
+
+def dashupdate_status():
+    try:
+        with open(os.path.join(os.path.dirname(HOST_STATUS), "dashupdate.json")) as f:
+            st = json.load(f)
+    except FileNotFoundError:
+        st = {"state": "never"}
+    except Exception as e:
+        st = {"state": "error", "message": f"status unreadable: {type(e).__name__}"}
+    st["queued"] = os.path.exists(DASHUPDATE_REQ)
+    st["available"] = os.path.isdir(ACTIONS_DIR) and os.access(ACTIONS_DIR, os.W_OK)
+    return st
+
+
+def request_dashupdate(by, payload):
+    """mode: check | update | keep-local | clear (+ item). The root job accepts only these and re-checks everything."""
+    mode, item = payload.get("mode"), payload.get("item")
+    if mode not in DASHUPDATE_MODES or (mode == "clear" and not (isinstance(item, str) and 0 < len(item) <= 300)):
+        return 400, {"ok": False, "error": "bad request"}
+    st = dashupdate_status()
+    if not st["available"]:
+        return 503, {"ok": False, "error": "Not set up (actions directory missing)"}
+    if st["queued"] or st.get("state") == "running":
+        return 409, {"ok": False, "error": "A dashboard update or check is already queued or running"}
+    if mode in ("update", "keep-local"):
+        up = upgrade_status()
+        if up["queued"] or up.get("state") == "running":
+            return 409, {"ok": False, "error": "An apt update is queued or running: try again after it finishes"}
+    try:
+        fd = os.open(DASHUPDATE_REQ, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        return 409, {"ok": False, "error": "Already queued"}
+    with os.fdopen(fd, "w") as f:
+        json.dump({"at": time.time(), "by": by, "mode": mode, **({"item": item} if mode == "clear" else {})}, f)
     hoststatus.at = 0
     return 202, {"ok": True}
 
@@ -871,7 +924,30 @@ def fetch_internet():
                     "sites": sorted(c["sites"].values(), key=lambda s_: -s_["bytes"]),
                     "sessions": [{k: x.get(k) for k in ("server", "title", "state", "kbps", "method", "quality", "user", "guessed")} for x in c["sessions"]]})
     out.sort(key=lambda c: (-bool(c["sessions"]), -c["rateOut"], -c["lastSeen"]))
+    locs = _recent_geo()
+    for c in out[:6]:   # [lat, lon, place, cc] for the tailnet map's US view; None until geo.json next rebuilds (10 min)
+        v = locs.get(c["ip"]) or []
+        c["loc"] = v[:4] if v and v[0] is not None else None
+        c["org"] = v[4] if len(v) > 4 else None
+        if len(v) > 5 and v[5] and not c["home"] and not c["sessions"]:   # cloud/hosting network: likely a bot, scanner or VPN
+            c["dc"], c["claims"], c["name"] = v[5], c["name"], f"{v[5]} server"
     return {"ok": True, "window": NET_WINDOW, "clients": out[:6], "more": max(0, len(out) - 6)}
+
+
+_recent_geo_cache = {"m": None, "d": {}}
+
+
+def _recent_geo():
+    """ip -> [lat, lon, place, cc, asOrg, hosting] for addresses seen in the NPM logs in the last 24 h (geo.json "recent", by vpsdash-hoststatus)."""
+    path = os.path.join(os.path.dirname(HOST_STATUS), "geo.json")
+    try:
+        m = os.path.getmtime(path)
+        if m != _recent_geo_cache["m"]:
+            with open(path) as f:
+                _recent_geo_cache.update(m=m, d=json.load(f).get("recent") or {})
+    except (OSError, ValueError):
+        pass
+    return _recent_geo_cache["d"]
 
 
 beszel = Cached(fetch_beszel, 10)
@@ -898,7 +974,7 @@ def live():
             "plex": plex.get(), "jellyfin": jellyfin.get()}
 
 
-STATIC_FILES = {"world-110m.json": "application/json", "manifest.webmanifest": "application/manifest+json", "icon.svg": "image/svg+xml",
+STATIC_FILES = {"world-110m.json": "application/json", "us-states.json": "application/json", "manifest.webmanifest": "application/manifest+json", "icon.svg": "image/svg+xml",
                 "icon-192.png": "image/png", "icon-512.png": "image/png"}
 
 
@@ -924,6 +1000,10 @@ def _personalize(body, page):
     return body
 
 
+def _is_admin(login):
+    return bool(login) and login.strip().lower() in ADMIN_LOGINS
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype):
         self.send_response(code)
@@ -946,6 +1026,16 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, timeline.get(), "application/json")
         elif path == "/api/geo":
             self._send(200, geo.get(), "application/json")
+        elif path == "/api/tspolicy":   # policy text + diffs, written by vpsdash-hoststatus (tsadmin); tailnet-only like the rest
+            try:
+                with open(os.path.join(os.path.dirname(HOST_STATUS), "tspolicy.json"), "rb") as f:
+                    self._send(200, f.read(), "application/json")
+            except OSError:
+                self._send(404, b'{"error": "no policy fetched yet"}', "application/json")
+        elif path == "/api/me":
+            login = self.headers.get("Tailscale-User-Login") or None
+            self._send(200, json.dumps({"login": login, "name": self.headers.get("Tailscale-User-Name") or None,
+                                        "admin": _is_admin(login), "adminsSet": bool(ADMIN_LOGINS)}).encode(), "application/json")
         elif path == "/healthz":
             self._send(200, b"ok", "text/plain")
         elif path in ("/", "/index.html"):
@@ -965,7 +1055,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = self.path.split("?", 1)[0]
         actions = {"/api/update": ("upgrade", request_upgrade), "/api/reboot": ("reboot", request_reboot),
-                   "/api/dockwatch": ("dockwatch", request_dockwatch)}
+                   "/api/dockwatch": ("dockwatch", request_dockwatch),
+                   "/api/dashupdate": ("dashupdate", lambda by: request_dashupdate(by, payload))}
         if path not in actions:
             return self._send(404, b"not found", "text/plain")
         action, handler = actions[path]
@@ -977,7 +1068,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-Dashboard-Action") != action or (site and site != "same-origin") \
                 or (origin and urllib.parse.urlsplit(origin).netloc.lower() != host.lower()):
             return self._send(403, b'{"ok": false, "error": "forbidden"}', "application/json")
-        by = self.headers.get("Tailscale-User-Login") or self.headers.get("Tailscale-User-Name") or None
+        by = self.headers.get("Tailscale-User-Login") or None
+        if not _is_admin(by):
+            msg = ("no admins are set (ADMIN_LOGINS in .env)" if not ADMIN_LOGINS else
+                   f"only dashboard admins can do this, and {by} is not one" if by else
+                   "only dashboard admins can do this: open the dashboard through Tailscale from your own device")
+            return self._send(403, json.dumps({"ok": False, "error": msg}).encode(), "application/json")
+        try:   # small JSON body (only the Dashboard code buttons send one)
+            n = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(n)) if 0 < n <= 4096 else {}
+            payload = payload if isinstance(payload, dict) else {}
+        except (ValueError, OSError):
+            payload = {}
         code, body = handler(by)
         self._send(code, json.dumps(body).encode(), "application/json")
 

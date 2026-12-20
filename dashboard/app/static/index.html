@@ -73,6 +73,9 @@ main { max-width: 1320px; margin: 0 auto; padding: 20px max(16px, env(safe-area-
 .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
 .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
 .status.good { --c: var(--good); } .status.warn { --c: var(--warning); } .status.bad { --c: var(--critical); } .status.off { --c: var(--axis); }
+.warn-text { color: var(--warning); }
+.ta-pre { max-height: 420px; overflow: auto; margin: 6px 0 0; padding: 8px; border: 1px solid var(--border); border-radius: 6px; white-space: pre; font-size: 12px; line-height: 1.45; }
+.ta-pre .add { color: var(--good); } .ta-pre .del { color: var(--critical); } .ta-pre .hunk { color: var(--ink-2); }
 .banner .status { white-space: normal; }
 .legend { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
 .legend button { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 8px; }
@@ -133,6 +136,13 @@ td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; 
 .tn-key i { display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; background: var(--c); }
 .tn-fig { position: relative; height: 440px; border-radius: 10px; background: var(--wash); touch-action: manipulation; }
 .tn-fig > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tn-fig.us { height: auto; aspect-ratio: 960 / 600; }
+.tn-fig svg .us-st { fill: var(--grid); stroke: var(--surface); stroke-width: 1; stroke-linejoin: round; vector-effect: non-scaling-stroke; opacity: .7; }
+.tn-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tn-extra { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--ink-2); align-items: center; }
+.tn-extra:empty { display: none; }
+.tn-extra b { color: var(--ink); font-weight: 600; }
+.tn-extra button { font-size: 12px; padding: 2px 8px; }
 .tn-fig svg text { font-size: 12px; fill: var(--ink-2); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
 .tn-fig svg .nm { fill: var(--ink); font-weight: 650; font-size: 13px; }
 .tn-fig svg .node { cursor: pointer; outline: none; }
@@ -141,6 +151,7 @@ td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; 
 .tn-fig svg .node:focus-visible rect, .tn-fig svg .node.sel rect { stroke: var(--ink); stroke-width: 2; }
 .tn-fig svg .lnk { cursor: pointer; }
 .tn-fig svg .node.net rect { stroke-dasharray: 4 3; }
+.tn-fig svg .node.net.dc { opacity: .6; }
 .tn-panel { border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .tn-panel h3 { margin: 0; font-size: 15px; font-weight: 650; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
 .tn-rates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -293,6 +304,7 @@ a.repo { font-size: 12px; font-weight: 400; color: var(--ink-2); margin-left: 4p
 .upd { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 4px; }
 .upd button { font-weight: 650; }
 .upd button:disabled { cursor: default; opacity: .6; }
+button.small { font-size: 12px; padding: 2px 8px; font-weight: 500; flex: none; }
 </style>
 </head>
 <body>
@@ -512,15 +524,20 @@ a.repo { font-size: 12px; font-weight: 400; color: var(--ink-2); margin-left: 4p
       <h2>Tailnet map <span class="src">Tailscale · every 5 s</span></h2>
       <p class="sub" id="tnSub">Every device that talks to this VPS over Tailscale, plus public visitors to the NPM sites. Line thickness follows throughput.</p>
       <div class="tn-bar">
+        <span role="group" aria-label="Map view" id="tnView"><button aria-pressed="true" data-v="devices">Devices</button> <button aria-pressed="false" data-v="map">US map</button></span>
         <span role="group" aria-label="Link labels" id="tnMode"><button aria-pressed="true" data-m="rate">Live rate</button> <button aria-pressed="false" data-m="total">Since tailscaled start</button></span>
         <span class="sp"></span>
         <span class="tn-key"><i style="--c:var(--s1)"></i>Received by VPS</span>
         <span class="tn-key"><i style="--c:var(--s3)"></i>Sent by VPS</span>
         <span class="tn-key"><i style="--c:var(--axis)"></i>Idle or offline</span>
-        <span class="tn-key"><i style="--c:var(--s3);height:0;border-top:3px dotted var(--s3);background:none"></i>Internet client via NPM</span>
+        <span class="tn-key" title="Peer-to-peer UDP, the fastest path"><i style="--c:var(--ink)"></i>Direct</span>
+        <span class="tn-key" title="Through a Tailscale peer relay on one of your own nodes"><i style="--c:var(--ink);height:0;border-top:3px dashed var(--ink);background:none"></i>Peer relay</span>
+        <span class="tn-key" title="Through a Tailscale DERP server: works everywhere but slower"><i style="--c:var(--ink);height:0;border-top:3px dotted var(--ink);background:none"></i>DERP relay</span>
+        <span class="tn-key" id="tnNetKey"><i style="--c:var(--s3);height:0;border-top:3px dotted var(--s3);background:none"></i>Internet client via NPM</span>
       </div>
       <div class="tn">
-        <div class="tn-fig" id="tnFig"><svg id="tnSvg" role="img" aria-label="Tailnet map with this server in the centre"></svg></div>
+        <div class="tn-col"><div class="tn-fig" id="tnFig"><svg id="tnSvg" role="img" aria-label="Tailnet map with this server in the centre"></svg></div>
+        <div class="tn-extra" id="tnExtra"></div></div>
         <aside class="tn-panel" id="tnPanel" aria-live="polite"></aside>
       </div>
     </div>
@@ -532,6 +549,11 @@ a.repo { font-size: 12px; font-weight: 400; color: var(--ink-2); margin-left: 4p
         <thead><tr><th>Device</th><th>Tailscale IP</th><th>OS</th><th>Connection</th><th data-num>Received</th><th data-num>Sent</th></tr></thead>
         <tbody></tbody>
       </table></div>
+    </div>
+    <div data-card="tsadmin" class="card c12 live">
+      <h2>Tailnet devices &amp; policy <span class="src">Tailscale API · 10 min</span></h2>
+      <p class="sub" id="taSub">Every device on the tailnet as the admin console sees it, including offline ones and those this VPS has no grant to, and the policy file with its change history. Read-only.</p>
+      <div id="tsadmin"><div class="empty">Waiting for host status…</div></div>
     </div>
     <div data-card="timeline" class="card c12 live">
       <h2>Activity <span class="src">host · 2 min</span></h2>
@@ -700,6 +722,20 @@ function hbar(svg, rows, unit, digits = 0) {
 
 // ---------- Live data ----------
 let LIVE = null, host = null;
+// Who is looking (api/me, from tailscale serve's Tailscale-User-Login). The backend refuses actions from non-admins;
+// gate() only greys the buttons out so a viewer sees why.
+let ME = null;
+function gate(b) {
+  if (ME && !ME.admin) { b.disabled = true;
+    b.title = !ME.adminsSet ? 'No dashboard admins are set (ADMIN_LOGINS)' : ME.login ? `Only dashboard admins can do this (signed in as ${ME.login})` : 'Only dashboard admins can do this: open the dashboard through Tailscale from your own device'; }
+  return b;
+}
+// Tailscale node key expiry: days left, or null when expiry is disabled for the node
+const keyDays = p => p.keyExpiry ? (Date.parse(p.keyExpiry) - Date.now()) / 86400e3 : null;
+function keyList() { const ta = LIVE?.host?.tsAdmin;
+  if (ta?.devices) return ta.devices.map(d => ({name: d.name, keyExpiry: d.expires, expired: !!d.expires && Date.parse(d.expires) <= Date.now()}));
+  const ts = LIVE?.tailscale; return ts?.ok ? ts.peers : []; }
+const keyText = p => { const d = keyDays(p); return p.expired || (d != null && d <= 0) ? 'expired' : d == null ? null : d < 1 ? 'expires today' : `expires in ${Math.floor(d)} day${Math.floor(d) === 1 ? '' : 's'}`; };
 const ctrByName = () => { const m = {}; (host?.containers || []).forEach(c => { if (c && c.n) m[c.n] = c; }); return m; };
 const netOf = c => { if (!c) return null; if (Array.isArray(c.b)) return (c.b[0] + c.b[1]) / 1048576;
   return (c.ns != null || c.nr != null) ? (num(c.ns) || 0) + (num(c.nr) || 0) : null; };
@@ -954,7 +990,10 @@ function renderPeers() {
   if (!ts?.ok) { msgRow(ts ? ts.error : 'Waiting for Tailscale…'); return; }
   const on = ts.peers.filter(p => p.online).length;
   setText('#peersSub', `${ts.tailnet || 'tailnet'} · ${on} of ${ts.peers.length} peers online` + (ts.magicDNS ? ' · MagicDNS on' : '') +
-    (ts.state && ts.state !== 'Running' ? ` · this VPS: ${ts.state}` : '') + '. Traffic is counted since tailscaled last started on this VPS.');
+    (ts.state && ts.state !== 'Running' ? ` · this VPS: ${ts.state}` : '') +
+    (() => { const k = ts.peers.filter(p => p.keyExpiry || p.expired); if (!k.length) return ' · key expiry off on every device';
+      const n = k.sort((a, b) => Date.parse(a.keyExpiry || 0) - Date.parse(b.keyExpiry || 0))[0];
+      return ` · key expiry on for ${k.length} of ${ts.peers.length}, next: ${n.name} ${keyText(n)}`; })() + '. Traffic is counted since tailscaled last started on this VPS.');
   if (!ts.peers.length) { msgRow('No other devices on the tailnet'); return; }
   ts.peers.forEach(p => {
     const tr = document.createElement('tr');
@@ -965,8 +1004,9 @@ function renderPeers() {
     td(parts);
     td(p.ip, 'mono'); td(p.os || '—');
     const conn = !p.online ? (p.lastSeen ? 'offline · seen ' + new Date(p.lastSeen).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : 'offline')
-      : p.conn === 'idle' ? 'online · idle' : p.conn;
-    td(conn + (p.exitNode ? ' · exit node' : ''));
+      : p.conn === 'idle' ? 'online · idle' : tnPathText(p) || p.conn;
+    const kd = keyDays(p), kt = (p.expired || (kd != null && kd < 30)) && keyText(p);
+    td(conn + (p.exitNode ? ' · exit node' : '') + (kt ? ' · key ' + kt : ''), kt && (p.expired || kd < 14) ? 'warn-text' : null);
     td(bytes(p.rx), null, true); td(bytes(p.tx), null, true);
     tr.dataset.ip = p.ip; if (p.ip === tnSel) tr.classList.add('sel');
     tr.title = 'Show on the tailnet map'; tr.onclick = () => tnSelect(p.ip, true);
@@ -975,7 +1015,13 @@ function renderPeers() {
 }
 
 // ---------- Tailnet map (hub = this VPS, spokes = peers; rates from the backend's 5 s sampler) ----------
+// Link style by Tailscale path type: solid = direct, long dashes = peer relay, dots = DERP relay (w = line width)
+const tnPathDash = (p, w) => p.path === 'derp' ? `0.1 ${(w + 5).toFixed(1)}` : p.path === 'peer-relay' ? `${(w * 2 + 6).toFixed(1)} ${(w + 5).toFixed(1)}` : 'none';
+const tnPathText = p => p.path === 'direct' ? 'direct' : p.path === 'peer-relay' ? 'peer relay' : p.path === 'derp' ? 'DERP ' + (p.relay || '') : null;
+const tnPathLong = p => p.path === 'direct' ? 'direct · ' + (p.endpoint || '') : p.path === 'peer-relay' ? 'via peer relay ' + (p.peerRelay || '')
+  : p.path === 'derp' ? 'via DERP relay ' + (p.relay || '') + ' (slower; no direct UDP path)' : null;
 let tnSel = null, tnMode = 'rate', tnDots = [], tnPos = {}, tnLast = 0, tnRaf = 0;
+let tnView = (() => { try { return localStorage.getItem('tnView') === 'map' ? 'map' : 'devices'; } catch (_) { return 'devices'; } })();
 const tnEpSeen = {};   // ip -> last direct public IP, so a peer that briefly falls back to DERP keeps its place
 const TN_PORTS = {22: 'SSH', 80: 'HTTP', 443: 'HTTPS', 5001: 'ADS-B', 8000: 'restic backups', 8096: 'Jellyfin', 32400: 'Plex'};
 const TN_LOCAL = {22: 'SSH into VPS', 53: 'DNS', 45876: 'Beszel agent'};
@@ -1029,9 +1075,13 @@ function tnOrder(peers) {
 function renderTailnet() {
   const card = CARDS.tailnet; if (!card) return;
   const svg = $('#tnSvg'), fig = $('#tnFig'), panel = $('#tnPanel'), ts = LIVE?.tailscale;
+  fig.classList.toggle('us', tnView === 'map'); $('#tnExtra').replaceChildren();
+  const nk = $('#tnNetKey i'); if (nk) nk.style.borderTopColor = tnView === 'map' ? 'var(--s2)' : 'var(--s3)';   // the US view draws web visitors in orange
   const W = fig.clientWidth, H = fig.clientHeight; if (!W || !H) return;
   svg.replaceChildren(); tnDots = [];
   if (!ts?.ok) { panel.replaceChildren(h('div', {class: 'empty', text: ts ? ts.error : 'Waiting for Tailscale…'})); return; }
+  if (tnView === 'map') { renderTnUs(svg, W, H, ts, panel); return; }
+  svg.setAttribute('aria-label', 'Tailnet map with ' + (ts.self?.name || SITE_NAME) + ' in the centre');
   const peers = ts.peers, {order: tOrder, groups} = tnOrder(peers);
   // Public visitors to the NPM sites (not on the tailnet), placed as one block opposite the home group
   const nets = (LIVE?.internet?.ok ? LIVE.internet.clients : []).map(c => ({...c, id: 'net:' + c.ip, net: true}));
@@ -1069,11 +1119,11 @@ function renderTailnet() {
     const b = tnPos[c.id], dx = b.x - hub.x, dy = b.y - hub.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
     const r = c.rateOut, act = Date.now() / 1000 - c.lastSeen < 120 || c.sessions.some(x => x.state === 'playing');
     const g = el('g', {class: 'lnk'}, linkG);
-    el('line', {x1: hub.x, y1: hub.y, x2: b.x, y2: b.y, stroke: act ? 'var(--s3)' : 'var(--axis)', 'stroke-width': act ? tnWidth(r) : 1.5,
-      'stroke-dasharray': act ? '1 0' : '4 5', 'stroke-linecap': 'round', opacity: tnSel === c.id ? 1 : .65}, g);
+    el('line', {x1: hub.x, y1: hub.y, x2: b.x, y2: b.y, stroke: act && !c.dc ? 'var(--s3)' : 'var(--axis)', 'stroke-width': act ? tnWidth(r) : 1.5,
+      'stroke-dasharray': act ? '1 0' : '4 5', 'stroke-linecap': 'round', opacity: tnSel === c.id ? 1 : c.dc ? .45 : .65}, g);
     if (act && r > 0) { const k = Math.max(1, Math.min(6, Math.round(Math.log10(r + 1))));
       for (let j = 0; j < k; j++) tnDots.push({ip: c.id, d: 'o', side: 0, t: j / k, v: .1 + Math.log10(r + 10) * .045,
-        el: el('circle', {r: 2.6, fill: 'var(--s3)', stroke: 'var(--surface)', 'stroke-width': 1}, dotG)}); }
+        el: el('circle', {r: 2.6, fill: c.dc ? 'var(--axis)' : 'var(--s3)', stroke: 'var(--surface)', 'stroke-width': 1}, dotG)}); }
     el('line', {x1: hub.x, y1: hub.y, x2: b.x, y2: b.y, stroke: 'transparent', 'stroke-width': 18}, g);
     if (act && !(narrow && L < 120)) { const off = 14 + tnWidth(r) / 2;
       const t = el('text', {x: hub.x + dx * .55 + nx * off, y: hub.y + dy * .55 + ny * off + 4, 'text-anchor': Math.abs(dy) > Math.abs(dx) ? (nx > 0 ? 'start' : 'end') : 'middle'}, g);
@@ -1089,7 +1139,7 @@ function renderTailnet() {
     else [['i', 'var(--s1)', 1], ['o', 'var(--s3)', -1]].forEach(([d, c, side]) => {
       const w = tnMode === 'rate' ? tnWidth(r[d]) : 1.5 + 10.5 * Math.sqrt((d === 'i' ? p.rx : p.tx) / maxTot);
       el('line', {x1: hub.x + nx * 4 * side, y1: hub.y + ny * 4 * side, x2: b.x + nx * 4 * side, y2: b.y + ny * 4 * side,
-        stroke: c, 'stroke-width': w, 'stroke-linecap': 'round', opacity: selp ? 1 : .65}, g);
+        stroke: c, 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-dasharray': tnPathDash(p, w), opacity: selp ? 1 : .65}, g);
       if (r[d] > 0) { const k = Math.max(1, Math.min(6, Math.round(Math.log10(r[d] + 1))));
         for (let j = 0; j < k; j++) tnDots.push({ip: p.ip, d, side, t: j / k, v: .1 + Math.log10(r[d] + 10) * .045,
           el: el('circle', {r: 2.6, fill: c, stroke: 'var(--surface)', 'stroke-width': 1}, dotG)}); }
@@ -1101,7 +1151,7 @@ function renderTailnet() {
       const t = el('text', {x: hub.x + dx * .55 + nx * off, y: hub.y + dy * .55 + ny * off + 4, 'text-anchor': Math.abs(dy) > Math.abs(dx) ? (nx > 0 ? 'start' : 'end') : 'middle'}, g); t.textContent = lab;
     }
     onHover(g, e => showTip(e, p.name + ' ↔ ' + SITE_NAME, on ? [[css('--s1'), tnRateFmt(r.i), 'received'], [css('--s3'), tnRateFmt(r.o), 'sent'],
-      [css('--axis'), bytes(p.rx + p.tx), 'since start']] : [[css('--axis'), p.online ? 'idle' : 'offline', '']]));
+      [css('--axis'), bytes(p.rx + p.tx), 'since start'], [css('--axis'), tnPathText(p) || p.conn, 'path']] : [[css('--axis'), p.online ? 'idle' : 'offline', '']]));
     g.addEventListener('pointerleave', hideTip); g.addEventListener('click', () => tnSelect(p.ip));
   });
 
@@ -1118,10 +1168,10 @@ function renderTailnet() {
   node('self', hub.x, hub.y, narrow ? 116 : 132, 52, ts.self?.name || SITE_NAME, ts.self?.ip || '', 'hub', null);
   const clip = (s, k) => s.length > k ? s.slice(0, k - 1) + '…' : s;
   nets.forEach(c => { const b = tnPos[c.id], play = c.sessions.find(x => x.state === 'playing');
-    node(c.id, b.x, b.y, nw, nh, clip(c.name, narrow ? 13 : 17), play ? `▶ ${play.server}` : c.home ? 'home · public' : clip(c.ip, narrow ? 15 : 19),
-      'peer net', play ? 'var(--s3)' : Date.now() / 1000 - c.lastSeen < 120 ? 'var(--good)' : 'var(--axis)'); });
+    node(c.id, b.x, b.y, nw, nh, clip(c.name, narrow ? 13 : 17), play ? `▶ ${play.server}` : c.home ? 'home · public' : c.dc ? 'likely bot / VPN' : clip(c.ip, narrow ? 15 : 19),
+      'peer net' + (c.dc ? ' dc' : ''), play ? 'var(--s3)' : c.dc ? 'var(--axis)' : Date.now() / 1000 - c.lastSeen < 120 ? 'var(--good)' : 'var(--axis)'); });
   order.filter(p => !p.net).forEach(p => { const b = tnPos[p.ip];
-    node(p.ip, b.x, b.y, nw, nh, clip(p.name, narrow ? 13 : 17), !p.online ? 'offline' : p.conn === 'direct' ? 'direct' : p.conn,
+    node(p.ip, b.x, b.y, nw, nh, clip(p.name, narrow ? 13 : 17), !p.online ? 'offline' : tnPathText(p) || p.conn,
       'peer', p.online ? (p.conn === 'idle' ? 'var(--axis)' : 'var(--good)') : 'var(--axis)'); });
 
   const on = peers.filter(p => p.online).length, busiest = peers.slice().sort((a, b) => (b.rx + b.tx) - (a.rx + a.tx))[0];
@@ -1145,12 +1195,15 @@ function tnSpark(series) {
 function tnRenderNet(panel, c) {
   const ts = LIVE?.tailscale, peerName = ip => (ts?.peers || []).find(p => p.ip === ip)?.name || ip;
   const play = c.sessions.find(x => x.state === 'playing'), act = Date.now() / 1000 - c.lastSeen < 120;
-  const head = h('h3', {}, c.name, h('span', {class: 'status ' + (play ? 'good' : act ? 'good' : 'off'), text: play ? 'Streaming' : c.sessions.length ? 'Paused' : act ? 'Active' : 'Idle'}));
+  const head = h('h3', {}, c.name, h('span', {class: 'status ' + (play ? 'good' : act && !c.dc ? 'good' : 'off'), text: play ? 'Streaming' : c.sessions.length ? 'Paused' : c.dc ? 'Likely bot' : act ? 'Active' : 'Idle'}));
   const rateBox = h('div', {class: 'tn-rates'},
     h('div', {}, h('div', {class: 'k', text: 'Sent by VPS'}), h('div', {class: 'v', style: 'color:var(--s3)', text: tnRateFmt(c.rateOut)})),
     h('div', {}, h('div', {class: 'k', text: 'Last 10 min'}), h('div', {class: 'v', text: bytes(c.bytes)})));
   const dl = h('dl'); const row = (k, v) => dl.append(h('dt', {text: k}), v instanceof Node ? h('dd', {}, v) : h('dd', {text: v}));
   row('Public IP', h('span', {}, h('span', {class: 'mono', text: c.ip}), c.home ? ' (home)' : ''));
+  row('Location', c.home ? 'Home' : c.loc ? `${c.loc[2]} (GeoIP, approximate)` : 'not located yet (within 10 min)');
+  if (c.org && !c.home) row('Network', c.dc ? h('span', {}, `${c.org} `, h('span', {class: 'muted', text: `(${c.dc}: a cloud/hosting network, so most likely a bot, scanner or VPN, not a person on that device)`})) : c.org);
+  if (c.dc) row('Claims to be', c.claims);
   if (c.client) row('App', c.client);
   c.sessions.forEach(x => row(x.server, h('span', {}, h('span', {style: 'font-weight:600', text: x.title}),
     ` · ${x.state}` + (x.method ? ` · ${x.method}` : '') + (x.quality ? ` · ${x.quality}` : '') + (x.kbps ? ` · ${nf(x.kbps / 1000, 1)} Mbps` : '') + (x.user ? ` · ${x.user}` : ''),
@@ -1181,6 +1234,7 @@ function tnRenderPanel(panel, ts, totals) {
   if (self) {
     row('Tailscale IP', h('span', {class: 'mono', text: ts.self?.ip || '—'}));
     row('Tailnet', ts.tailnet || '—');
+    const gs = LIVE?.host?.tailnet?.geo?.self; if (gs) row('Location', `${gs.place} (GeoIP of the public IP)`);
     row('Since start', `↓ ${bytes(ts.peers.reduce((a, q) => a + q.rx, 0))} · ↑ ${bytes(ts.peers.reduce((a, q) => a + q.tx, 0))}`);
     const svc = LIVE?.host?.tailnet?.services || {}, nm = Object.fromEntries(ts.peers.map(q => [q.ip, q.name]));
     const all = Object.entries(svc).flatMap(([ip, rows]) => rows.map(r => ({...r, peer: nm[ip] || ip}))).sort((a, b) => (b.rx + b.tx) - (a.rx + a.tx));
@@ -1190,8 +1244,12 @@ function tnRenderPanel(panel, ts, totals) {
   }
   row('Tailscale IP', h('span', {class: 'mono', text: p.ip}));
   row('OS', p.os || '—');
-  row('Path', !p.online ? (p.lastSeen ? 'last seen ' + ago(p.lastSeen) : 'offline') : p.conn === 'direct' ? 'direct · ' + (p.endpoint || '') : p.conn === 'idle' ? 'idle (no recent traffic)' : 'via DERP relay ' + (p.relay || ''));
+  row('Path', !p.online ? (p.lastSeen ? 'last seen ' + ago(p.lastSeen) : 'offline') : p.conn === 'idle' ? 'idle (no recent traffic)' : tnPathLong(p) || p.conn);
   if (p.online && p.lastHandshake) row('Handshake', ago(p.lastHandshake));
+  row('Node key', p.expired ? 'EXPIRED: re-authenticate the device' : p.keyExpiry ? `${keyText(p)} (${whenShort(p.keyExpiry)})` : 'expiry disabled');
+  const gl = LIVE?.host?.tailnet?.geo?.peers?.[p.ip];
+  row('Location', !gl ? 'unknown (no public address seen)' : gl.home ? 'Home' + (gl.src === 'last known' ? ' · last known' : '')
+    : `${gl.place} · GeoIP of ${gl.ip}${gl.acc ? `, about ±${gl.acc} km` : ''}` + (gl.src === 'last known' ? ' · last known' : gl.src === 'advertised' ? ' · advertised address' : ''));
   const lat = p.online && tnLatency(p.ip); if (lat) row('Latency', lat);
   const sh = (p.rx + p.tx) / totals * 100;
   row('Since start', `↓ ${bytes(p.rx)} · ↑ ${bytes(p.tx)} · ${sh < 0.1 ? '<0.1' : nf(sh, 1)}% of tailnet`);
@@ -1211,7 +1269,11 @@ function tnPlace(dt) {
   tnDots.forEach(d => { const b = tnPos[d.ip]; if (!b) return;
     d.t = (d.t + d.v * dt) % 1;
     const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L, f = d.d === 'i' ? 1 - d.t : d.t;
-    d.el.setAttribute('cx', (a.x + dx * f + nx * 4 * d.side).toFixed(1)); d.el.setAttribute('cy', (a.y + dy * f + ny * 4 * d.side).toFixed(1)); });
+    const off = b.off ?? 4;
+    if (b.c) { const g = 1 - f;   // US view: quadratic curve from the VPS (a) via b.c to b
+      d.el.setAttribute('cx', (g * g * a.x + 2 * g * f * b.c.x + f * f * b.x + nx * off * d.side).toFixed(1));
+      d.el.setAttribute('cy', (g * g * a.y + 2 * g * f * b.c.y + f * f * b.y + ny * off * d.side).toFixed(1)); return; }
+    d.el.setAttribute('cx', (a.x + dx * f + nx * off * d.side).toFixed(1)); d.el.setAttribute('cy', (a.y + dy * f + ny * off * d.side).toFixed(1)); });
 }
 function tnAnimate() {
   if (tnRaf || tnReduce.matches || !tnDots.length) return;
@@ -1220,6 +1282,154 @@ function tnAnimate() {
     tnPlace(tnLast ? Math.min(.05, (t - tnLast) / 1000) : 0); tnLast = t; tnRaf = requestAnimationFrame(step); };
   tnRaf = requestAnimationFrame(step);
 }
+// ---------- Tailnet map, US view: devices placed by GeoIP of their public address (host collector: host.tailnet.geo) ----------
+// Albers equal-area conic like the usual "Albers USA" map, with Alaska and Hawaii insets; map units 960 x 600.
+let USMAP = null, usBusy = false;
+async function tnUsLoad() {
+  if (USMAP || usBusy) return; usBusy = true;
+  try { const j = await fetch('us-states.json').then(r => r.json());
+    USMAP = j.states.map(st => { const reg = st.id === '02' ? 'AK' : st.id === '15' ? 'HI' : 'L48';
+      return st.rings.map(r => { let d = ''; for (let i = 0; i < r.length; i += 2) { const [x, y] = usProj(r[i], r[i + 1], reg); d += (i ? 'L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1); } return d + 'Z'; }).join(''); });
+    renderTailnet(); } catch (_) {}
+  usBusy = false;
+}
+function usAlbers(lon, lat, lon0, lat0, p1, p2) {
+  const R = Math.PI / 180, n = (Math.sin(p1 * R) + Math.sin(p2 * R)) / 2, C = Math.cos(p1 * R) ** 2 + 2 * n * Math.sin(p1 * R);
+  const r0 = Math.sqrt(C - 2 * n * Math.sin(lat0 * R)) / n, dl = ((lon - lon0 + 540) % 360) - 180;
+  const r = Math.sqrt(Math.max(0, C - 2 * n * Math.sin(lat * R))) / n, t = n * dl * R;
+  return [r * Math.sin(t), r0 - r * Math.cos(t)];
+}
+function usRegion(lon, lat) {   // null = outside the drawn US
+  if (lat > 50.5 && lat < 72 && (lon < -129 || lon > 170)) return 'AK';
+  if (lat > 18.5 && lat < 23.5 && lon > -161 && lon < -154) return 'HI';
+  if (lon > -125.5 && lon < -66.5 && lat > 24.3 && lat < 49.5) return 'L48';
+  return null;
+}
+function usProj(lon, lat, reg) {
+  const K = 1150;
+  if (reg === 'AK') { const [x, y] = usAlbers(lon, lat, -154, 58.5, 55, 65); return [480 + x * K * .35 - .30 * K, 300 - y * K * .35 + .205 * K]; }
+  if (reg === 'HI') { const [x, y] = usAlbers(lon, lat, -157, 19.9, 8, 18); return [480 + x * K - .205 * K, 300 - y * K + .215 * K]; }
+  const [x, y] = usAlbers(lon, lat, -96, 38.7, 29.5, 45.5); return [480 + x * K, 300 - y * K];
+}
+function renderTnUs(svg, W, H, ts, panel) {
+  svg.setAttribute('aria-label', 'US map of tailnet devices and web visitors, linked to this VPS');
+  const geo = LIVE?.host?.tailnet?.geo, extra = $('#tnExtra');
+  const nets = (LIVE?.internet?.ok ? LIVE.internet.clients : []).map(c => ({...c, id: 'net:' + c.ip, net: true}));
+  if (tnSel && tnSel !== 'self' && !ts.peers.some(p => p.ip === tnSel) && !nets.some(c => c.id === tnSel)) tnSel = null;
+  if (!tnSel) tnSel = (ts.peers.find(p => p.online) || {}).ip || 'self';
+  if (!USMAP) { tnUsLoad(); el('text', {x: W / 2, y: H / 2, 'text-anchor': 'middle'}, svg).textContent = 'Loading the map…'; tnRenderPanel(panel, ts, 1); return; }
+  const s = Math.min(W / 960, H / 600), ox = (W - 960 * s) / 2, oy = (H - 600 * s) / 2;
+  const P = (lat, lon) => { const reg = lat == null ? null : usRegion(lon, lat); if (!reg) return null; const [x, y] = usProj(lon, lat, reg); return {x: ox + x * s, y: oy + y * s}; };
+  const g0 = el('g', {transform: `translate(${ox.toFixed(1)},${oy.toFixed(1)}) scale(${s.toFixed(4)})`}, svg);
+  USMAP.forEach(d => el('path', {d, class: 'us-st'}, g0));
+  if (!geo || geo.error || !geo.self) {
+    el('text', {x: W / 2, y: 22, 'text-anchor': 'middle'}, svg).textContent = geo?.error ? 'Locations unavailable: ' + geo.error : 'Locations not collected yet (vpsdash-hoststatus, every minute)';
+    tnRenderPanel(panel, ts, 1); return;
+  }
+  const vps = P(geo.self.lat, geo.self.lon) || {x: W - 40, y: 40};
+  tnPos = {self: {...vps}};
+  const narrow = W < 520;
+  // group everything at about the same place (0.5°) onto one pin
+  const groups = new Map(), outside = [], unknown = [];
+  const add = (item, loc) => { if (!loc) { unknown.push(item); return; } const pt = loc.cc && loc.cc !== 'US' ? null : P(loc.lat, loc.lon);
+    if (!pt) { outside.push({...item, place: loc.place}); return; }
+    const k = loc.home ? 'home' : `${Math.round(loc.lat * 2)},${Math.round(loc.lon * 2)}`;
+    if (!groups.has(k)) groups.set(k, {pt, place: loc.home ? 'Home' : loc.place, home: !!loc.home, items: []});
+    groups.get(k).items.push(item); };
+  ts.peers.forEach(p => add(p, geo.peers?.[p.ip]));
+  nets.forEach(c => add(c, c.home ? (geo.home ? {...geo.home, home: true} : null) : c.loc ? {lat: c.loc[0], lon: c.loc[1], place: c.loc[2], cc: c.loc[3]} : null));
+  const key = p => p.net ? p.id : p.ip;
+  const linkG = el('g', {}, svg), dotG = el('g', {}, svg), pinG = el('g', {}, svg);
+  const maxTot = Math.max(1, ...ts.peers.map(p => Math.max(p.rx, p.tx)));
+  groups.forEach(gr => {
+    const dx = gr.pt.x - vps.x, dy = gr.pt.y - vps.y, L = Math.hypot(dx, dy) || 1, sgn = dx < 0 ? 1 : -1;   // bow the arcs upwards
+    gr.items.forEach((it, i) => {
+      const k = sgn * (0.12 + i * 0.07), c = {x: (vps.x + gr.pt.x) / 2 + (-dy / L) * L * k, y: (vps.y + gr.pt.y) / 2 + (dx / L) * L * k};
+      tnPos[key(it)] = {x: gr.pt.x, y: gr.pt.y, c, off: 2.5};
+      const nx = -dy / L, ny = dx / L, path = off => `M${(vps.x + nx * off).toFixed(1)},${(vps.y + ny * off).toFixed(1)} Q${(c.x + nx * off).toFixed(1)},${(c.y + ny * off).toFixed(1)} ${(gr.pt.x + nx * off).toFixed(1)},${(gr.pt.y + ny * off).toFixed(1)}`;
+      const sel = tnSel === key(it), g = el('g', {class: 'lnk'}, linkG);
+      const dot = (d, col, side, r) => { if (r > 0) { const n = Math.max(1, Math.min(6, Math.round(Math.log10(r + 1))));
+        for (let j = 0; j < n; j++) tnDots.push({ip: key(it), d, side, t: j / n, v: .1 + Math.log10(r + 10) * .045, el: el('circle', {r: 2.4, fill: col, stroke: 'var(--surface)', 'stroke-width': 1}, dotG)}); } };
+      if (it.net) {
+        const r = it.rateOut, act = Date.now() / 1000 - it.lastSeen < 120 || it.sessions.some(x => x.state === 'playing');
+        el('path', {d: path(0), fill: 'none', stroke: act && !it.dc ? 'var(--s2)' : 'var(--axis)', 'stroke-width': act ? tnWidth(r) : 1.5, 'stroke-dasharray': '1 6', 'stroke-linecap': 'round', opacity: sel ? 1 : it.dc ? .5 : .7}, g);
+        if (act) dot('o', it.dc ? 'var(--axis)' : 'var(--s2)', 0, r);
+        onHover(g, e => showTip(e, it.name + ' ↔ ' + (ts.self?.name || 'VPS') + ' (public)', [[css('--s2'), tnRateFmt(r), 'sent (' + it.rateSource + ')'], [css('--axis'), bytes(it.bytes), 'last 10 min']]));
+      } else {
+        const r = tnLatest(it.ip), on = it.online && it.conn !== 'idle';
+        if (!on) el('path', {d: path(0), fill: 'none', stroke: 'var(--axis)', 'stroke-width': 1.5, 'stroke-dasharray': '4 5'}, g);
+        else [['i', 'var(--s1)', 1], ['o', 'var(--s3)', -1]].forEach(([d, col, side]) => {
+          const w = tnMode === 'rate' ? tnWidth(r[d]) : 1.5 + 10.5 * Math.sqrt((d === 'i' ? it.rx : it.tx) / maxTot);
+          el('path', {d: path(2.5 * side), fill: 'none', stroke: col, 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-dasharray': tnPathDash(it, w), opacity: sel ? 1 : .6}, g);
+          dot(d, col, side, r[d]); });
+        onHover(g, e => showTip(e, it.name + ' ↔ ' + (ts.self?.name || 'VPS'), on ? [[css('--s1'), tnRateFmt(r.i), 'received'], [css('--s3'), tnRateFmt(r.o), 'sent'], [css('--axis'), tnPathText(it) || it.conn, 'path']] : [[css('--axis'), it.online ? 'idle' : 'offline', '']]));
+        if (sel && on && !narrow) { const t = el('text', {x: ((vps.x + 2 * c.x + gr.pt.x) / 4).toFixed(1), y: ((vps.y + 2 * c.y + gr.pt.y) / 4 - 10).toFixed(1), 'text-anchor': 'middle'}, g);
+          t.textContent = tnMode === 'rate' ? `↓ ${tnRateFmt(r.i)}  ↑ ${tnRateFmt(r.o)}` : `↓ ${bytes(it.rx)}  ↑ ${bytes(it.tx)}`; }
+      }
+      el('path', {d: path(0), fill: 'none', stroke: 'transparent', 'stroke-width': 14}, g);
+      g.addEventListener('pointerleave', hideTip); g.addEventListener('click', () => tnSelect(key(it)));
+    });
+  });
+  const clickable = (g, id, label) => { g.setAttribute('class', 'node' + (tnSel === id ? ' sel' : '')); g.setAttribute('tabindex', 0); g.setAttribute('role', 'button'); g.setAttribute('aria-label', label);
+    g.addEventListener('click', () => tnSelect(id)); g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tnSelect(id); } }); };
+  const pin = (pt, col, r, parent) => { el('circle', {cx: pt.x, cy: pt.y, r: r + 7, fill: col, opacity: .2}, parent); el('circle', {cx: pt.x, cy: pt.y, r, fill: col, stroke: 'var(--surface)', 'stroke-width': 2}, parent); };
+  const dotCol = it => it.net ? (it.sessions.some(x => x.state === 'playing') ? 'var(--s2)' : Date.now() / 1000 - it.lastSeen < 120 ? 'var(--good)' : 'var(--axis)')
+    : it.online && it.conn !== 'idle' ? 'var(--good)' : 'var(--axis)';
+  // labels: try right of the pin, then left; skip a label that would collide or leave the map
+  const used = [], fits = r => r.x >= 2 && r.y >= 2 && r.x + r.w <= W - 2 && r.y + r.h <= H - 2 &&
+    !used.some(u => r.x < u.x + u.w && u.x < r.x + r.w && r.y < u.y + u.h && u.y < r.y + r.h);
+  const tw = (t, px) => t.length * px * .56;
+  const label = (g, pt, title, sub) => {
+    const w = Math.max(tw(title, 13), sub ? tw(sub, 12) : 0) + 6, ht = sub ? 34 : 18;
+    for (const right of [true, false]) {
+      const r = {x: right ? pt.x + 12 : pt.x - 12 - w, y: pt.y - 15, w, h: ht};
+      if (!fits(r)) continue; used.push(r);
+      const x = right ? pt.x + 15 : pt.x - 15, anchor = right ? 'start' : 'end';
+      const a = el('text', {x, y: pt.y - 2, 'text-anchor': anchor, class: 'nm'}, g); a.textContent = title;
+      if (sub) { const b = el('text', {x, y: pt.y + 13, 'text-anchor': anchor}, g); b.textContent = sub; }
+      return true;
+    }
+    return sub ? label(g, pt, title, '') : false;
+  };
+  const rowW = 150, rowH = 22;
+  const hub = el('g', {}, pinG); pin(vps, 'var(--s3)', 7, hub); used.push({x: vps.x - 9, y: vps.y - 9, w: 18, h: 18});
+  groups.forEach(gr => used.push({x: gr.pt.x - 8, y: gr.pt.y - 8, w: 16, h: 16}));
+  label(hub, vps, ts.self?.name || 'VPS', narrow ? '' : `${geo.self.place} (GeoIP)`);
+  el('title', {}, hub).textContent = `${ts.self?.name || 'VPS'} · ${geo.self.place} (GeoIP)`;
+  clickable(hub, 'self', 'This VPS');
+  groups.forEach(gr => {
+    const g = el('g', {}, pinG), many = gr.items.length > 1;
+    pin(gr.pt, gr.items.every(i => i.dc) ? 'var(--axis)' : gr.items.every(i => i.net) ? 'var(--s2)' : 'var(--s1)', 6, g);
+    el('title', {}, g).textContent = `${gr.place}: ${gr.items.map(i => i.name).join(', ')}`;
+    if (!many) { const it = gr.items[0]; label(g, gr.pt, it.name || '', narrow ? '' : it.dc ? `${gr.place} · likely bot` : it.net ? `${gr.place} · public` : gr.place); clickable(g, key(it), `${it.name}, ${gr.place}`); return; }
+    const n = gr.items.length, boxH = 18 + n * (rowH + 3);
+    const spot = narrow ? null : [true, false].map(right => ({x: right ? gr.pt.x + 12 : gr.pt.x - 12 - rowW, y: Math.max(4, Math.min(H - 4 - boxH, gr.pt.y - 14)), w: rowW, h: boxH})).find(fits);
+    if (!spot) { label(g, gr.pt, `${gr.place} · ${n}`, ''); clickable(g, key(gr.items.find(i => tnSel === key(i)) || gr.items[0]), `${gr.place}, ${n} devices`); return; }
+    used.push(spot);
+    const head = el('text', {x: spot.x + 2, y: spot.y + 12, class: 'nm'}, g); head.textContent = `${gr.place} · ${n}`;
+    gr.items.forEach((it, i) => { const rg = el('g', {}, g), y = spot.y + 18 + i * (rowH + 3), x0 = spot.x;
+      el('rect', {x: x0, y, width: rowW, height: rowH, rx: 6}, rg);
+      el('circle', {cx: x0 + 11, cy: y + rowH / 2, r: 3.5, fill: dotCol(it)}, rg);
+      const t = el('text', {x: x0 + 20, y: y + rowH / 2 + 4, style: 'font-size:12px;fill:var(--ink)'}, rg);
+      const nm = it.name || ''; t.textContent = nm.length > 19 ? nm.slice(0, 18) + '…' : nm;
+      if (it.net) el('rect', {x: x0, y, width: rowW, height: rowH, rx: 6, fill: 'none', stroke: it.dc ? 'var(--axis)' : 'var(--s2)', 'stroke-dasharray': '3 3', opacity: .6}, rg);
+      clickable(rg, key(it), `${it.name}, ${gr.place}`); });
+  });
+  // places the US map can't show
+  const list = (label, items, why) => { if (!items.length) return; extra.append(h('b', {text: label}));
+    items.forEach(it => { const b = h('button', {type: 'button', 'aria-pressed': String(tnSel === key(it)), text: it.name + (it.place ? ' · ' + it.place : '')}); b.onclick = () => tnSelect(key(it)); extra.append(b); });
+    if (why) extra.append(h('span', {text: why})); };
+  list('Outside the US', outside);
+  list('Location unknown', unknown, unknown.some(i => i.net) ? 'web visitors are placed within 10 min' : '');
+  const on = ts.peers.filter(p => p.online).length, places = groups.size + outside.length;
+  setText('#tnSub', `${on} of ${ts.peers.length} devices online, at ${places} place${places === 1 ? '' : 's'}` +
+    (nets.length ? `, plus ${nets.length} public client${nets.length > 1 ? 's' : ''} via NPM` : '') + '. Places come from GeoIP of each public address, so they are approximate; home is a fixed marker.');
+  tnRenderPanel(panel, ts, ts.peers.reduce((t, p) => t + p.rx + p.tx, 0) || 1);
+  tnPlace(0); tnAnimate();
+}
+document.querySelectorAll('#tnView button').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.v === tnView));
+  b.addEventListener('click', () => { tnView = b.dataset.v; try { localStorage.setItem('tnView', tnView); } catch (_) {}
+    document.querySelectorAll('#tnView button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); renderTailnet(); }); });
 document.querySelectorAll('#tnMode button').forEach(b => b.addEventListener('click', () => { tnMode = b.dataset.m;
   document.querySelectorAll('#tnMode button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); renderTailnet(); }));
 // Faster refresh for the map while its tab is open (the main poll is every 15 s)
@@ -1404,7 +1614,7 @@ function renderMaint() {
 }
 
 // ---------- Activity timeline (api/timeline, rebuilt by the host collector every 2 min) ----------
-const TL_CATS = [['update', 'Updates'], ['container', 'Containers'], ['system', 'Reboots'], ['login', 'Logins'], ['security', 'CrowdSec'], ['backup', 'Backups'], ['alert', 'Push alerts']];
+const TL_CATS = [['update', 'Updates'], ['container', 'Containers'], ['system', 'Reboots'], ['login', 'Logins'], ['security', 'CrowdSec'], ['backup', 'Backups'], ['alert', 'Push alerts'], ['tailnet', 'Tailnet']];
 let TL = null, tlOff = new Set(JSON.parse(localStorage.getItem('tlOff') || '[]')), tlProblems = false;
 async function tlLoad() {
   try { const r = await fetch('api/timeline', {cache: 'no-store'}); if (r.ok) { TL = await r.json(); renderTimeline(); } } catch (_) {}
@@ -1519,17 +1729,66 @@ function renderRepoSync(box) {
     krow(box, 'Newer in repo', gh.found === false ? `${newer.length}+ commits (sync commit not among the latest)` : `${newer.length} commit${newer.length > 1 ? 's' : ''} not on this server yet`, 'warn');
     const d = h('details', null, h('summary', {text: 'Commits to bring in'}));
     newer.forEach(c => d.append(h('div', {class: 'row'}, h('a', {class: 'mono', href: c.url, target: '_blank', rel: 'noopener', text: c.sha}), h('span', {style: 'text-align:right', text: `${c.message} · ${whenShort(c.date)}`}))));
+    d.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: HS().dashUpdate?.available ? 'Update dashboard runs vpsdash-dashboard-update: a 3-way merge that keeps your local edits.' : 'To install them: vpsdash-dashboard-update over SSH (keeps local edits), or run install.sh again.'}));
     box.append(d);
   } else krow(box, 'Newer in repo', `nothing · checked ${ago(gh.checkedAt)}${gh.error ? ' (last check failed: ' + gh.error + ')' : ''}`, gh.error ? 'warn' : 'good');
+  renderDashUpdate(box, newer.length);
   const loc = r.localChanged || [], pend = r.pending || [];
   if (loc.length || pend.length) {
     krow(box, 'Not in repo yet', [pend.length ? `${pend.length} feature${pend.length > 1 ? 's' : ''}` : null, loc.length ? `${loc.length} file${loc.length > 1 ? 's' : ''} changed since the sync` : null].filter(Boolean).join(' · '));
     const d = h('details', null, h('summary', {text: 'Local work to copy to the repo'}));
-    pend.forEach(p => d.append(h('div', {class: 'row'}, h('span', {text: p}), h('span', {class: 'muted', text: 'feature'}))));
+    pend.forEach(p => { const b = h('button', {type: 'button', class: 'small', text: 'In repo now', title: 'Take this off the list: it has been ported to the repo'});
+      b.onclick = () => dashAction('clear', p, `Take "${p}" off the "Not in repo yet" list?\n\nDo this once the feature is in the GitHub repo.`, b);
+      d.append(h('div', {class: 'row'}, h('span', {text: p}), HS().dashUpdate?.available ? gate(b) : h('span', {class: 'muted', text: 'feature'}))); });
     loc.forEach(p => d.append(h('div', {class: 'row'}, h('span', {class: 'mono', text: p.replace(/^\/(opt\/stacks\/vps-dashboard|usr\/local\/sbin|etc\/systemd\/system)\//, '')}), h('span', {class: 'muted', text: 'changed'}))));
-    d.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'After porting either way: vpsdash-dashboard-synced <commit>'}));
+    d.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'A feature ported to the repo: press "In repo now" (or answer y when the updater asks).'}));
     box.append(d);
   } else krow(box, 'Not in repo yet', 'nothing', 'good');
+}
+
+// Dashboard code buttons: POST api/dashupdate {mode} drops a request file for the root unit vpsdash-dashupdate.path,
+// which runs vpsdash-dashboard-update (update / keep-local), vpsdash-hoststatus --repo-sync (check) or clears one pending entry.
+let duPending = 0;
+async function dashAction(mode, item, question, btn) {
+  if (question && !confirm(question)) return;
+  if (btn) btn.disabled = true;
+  try { const r = await fetch('api/dashupdate', {method: 'POST', headers: {'X-Dashboard-Action': 'dashupdate', 'Content-Type': 'application/json'}, cache: 'no-store', body: JSON.stringify({mode, item})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { alert('Not started: ' + (d.error || r.status)); if (btn) btn.disabled = false; return; }
+    duPending = Date.now(); poll();
+  } catch (e) { alert('Not started: ' + e); if (btn) btn.disabled = false; }
+}
+function renderDashUpdate(box, nNewer) {
+  const u = HS().dashUpdate || {}; if (!u.available) return;
+  if (u.queued || u.state === 'running') duPending = 0;
+  const busy = u.queued || u.state === 'running' || (duPending && Date.now() - duPending < 30e3);
+  const verb = {check: 'Checking GitHub…', clear: 'Saving…'}[u.mode] || 'Updating…';
+  const row = h('div', {class: 'upd'});
+  if (busy) row.append(h('button', {disabled: '', text: u.state === 'running' ? verb : 'Queued…'}),
+    h('span', {class: 'muted', text: u.state === 'running' ? `started ${ago(u.startedAt * 1000)}` + (u.mode === 'update' || u.mode === 'keep-local' ? ' · the dashboard restarts; this page reconnects' : '') : 'waiting for the root job'}));
+  else {
+    if (nNewer) { const b = h('button', {text: `Update dashboard (${nNewer} commit${nNewer > 1 ? 's' : ''})`});
+      b.onclick = () => dashAction('update', null, `Bring ${nNewer} new commit${nNewer > 1 ? 's' : ''} from GitHub into this dashboard now?\n\nEach changed file is merged with this server's customisations. The dashboard restarts (this page reconnects), and if it isn't healthy within 90 s the old files are put back. If a file changed both here and in the repo, nothing is changed and you get to choose.`, b);
+      row.append(gate(b)); }
+    const c = gate(h('button', {text: 'Check GitHub now', class: nNewer ? 'small' : ''}));
+    c.onclick = () => dashAction('check', null, null, c);
+    row.append(c);
+  }
+  box.append(row);
+  if (busy) return;
+  const when = u.finishedAt ? whenShort(u.finishedAt * 1000) : '', by = u.requestedBy ? ' · by ' + u.requestedBy : '';
+  if (u.state === 'conflict' && nNewer) {
+    krow(box, 'Last update', `${when} · ${u.message}${by}`, 'warn');
+    const d = h('details', {open: ''}, h('summary', {text: 'Files changed both here and in the repo'}));
+    (u.conflicts || []).forEach(f => d.append(h('div', {class: 'row'}, h('span', {class: 'mono', text: f.replace(/^\/(opt\/stacks\/vps-dashboard|usr\/local\/sbin|etc\/systemd\/system)\//, '')}), h('span', {class: 'muted', text: 'conflict'}))));
+    const k = h('button', {text: 'Keep this server\'s version and update the rest'});
+    k.onclick = () => dashAction('keep-local', null, 'Keep this server\'s version of the conflicting files?\n\nRight when these commits were ported FROM this server (it already has them). Otherwise the repo\'s changes to those files are skipped: then merge them by hand over SSH instead (copies with <<<<<<< marks are in /var/lib/vpsdash-update/dashboard-update-conflicts-*).', k);
+    d.append(h('div', {class: 'upd'}, gate(k)));
+    box.append(d);
+  } else if (u.state === 'error' && u.mode !== 'clear') krow(box, 'Last update', `${when} · ${u.message}${by}`, 'bad');
+  else if (u.state === 'ok' && (u.mode === 'update' || u.mode === 'keep-local') && Date.now() / 1000 - u.finishedAt < 86400)
+    krow(box, 'Last update', `${when} · ${u.message}${(u.kept || []).length ? ` · kept this server's version of ${u.kept.length} file${u.kept.length > 1 ? 's' : ''}` : ''}${by}`, 'good');
+  else if (u.state === 'error') krow(box, 'Last action', `${when} · ${u.message}`, 'bad');
 }
 
 // Check now: POST api/dockwatch -> the backend calls Dockwatch's own HTTP API (127.0.0.1:8097, token in .env)
@@ -1549,7 +1808,7 @@ function renderCheckNow(box, d) {
         if (!res.ok) { alert('Check not started: ' + (j.error || res.status)); b.disabled = false; return; }
         dwPending = Date.now(); poll();
       } catch (e) { alert('Check not started: ' + e); b.disabled = false; } };
-    row.append(b, h('span', {class: 'muted', text: 'updates anything stale now, without waiting for the schedule'})); }
+    row.append(gate(b), h('span', {class: 'muted', text: 'updates anything stale now, without waiting for the schedule'})); }
   box.append(row);
   if (r.state === 'error') krow(box, 'Check now', `failed ${ago(r.finishedAt)}: ${r.message}`, 'warn');
   else if (r.state === 'ok') krow(box, 'Check now', `finished ${ago(r.finishedAt)} (took ${r.finishedAt - r.startedAt < 90 ? Math.max(1, Math.round(r.finishedAt - r.startedAt)) + ' s' : dur(r.finishedAt - r.startedAt)})${r.requestedBy ? ' · by ' + r.requestedBy : ''}`);
@@ -1576,7 +1835,7 @@ function renderReboot(box, needed) {
         if (!res.ok) { alert('Reboot not started: ' + (d.error || res.status)); b.disabled = false; return; }
         rebootPending = Date.now(); poll();
       } catch (e) { alert('Reboot not started: ' + e); b.disabled = false; } };
-    row.append(b, h('span', {class: 'muted', text: updating ? 'after the update finishes' : 'offline for about a minute'}));
+    row.append(gate(b), h('span', {class: 'muted', text: updating ? 'after the update finishes' : 'offline for about a minute'}));
   }
   if (row.childNodes.length) box.append(row);
   if (r.state === 'refused' && fresh) krow(box, 'Reboot request', r.message, 'warn');
@@ -1605,7 +1864,7 @@ function renderUpdate(box, up) {
         if (!r.ok) { alert('Update not started: ' + (d.error || r.status)); b.disabled = false; return; }
         updPending = Date.now(); poll();
       } catch (e) { alert('Update not started: ' + e); b.disabled = false; } };
-    row.append(b, h('span', {class: 'muted', text: 'runs apt-get upgrade · no reboot'}));
+    row.append(gate(b), h('span', {class: 'muted', text: 'runs apt-get upgrade · no reboot'}));
   }
   if (row.childNodes.length) box.append(row);
   if (u.state === 'ok' || u.state === 'error') {
@@ -1698,6 +1957,80 @@ function renderNetaudit() {
   box.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'Expected ports: /etc/vpsdash-netaudit/expected.json. Run now: systemctl start vpsdash-netaudit'}));
 }
 
+// Tailnet devices & policy (Tailscale admin API via vpsdash-hoststatus; read-only)
+let taKey = '', taPolicy = null;
+const taOpen = new Set();
+function taDetails(id, summary, fill) {
+  const d = h('details', taOpen.has(id) ? {open: ''} : null, h('summary', {text: summary}));
+  let done = false; const go = () => { if (d.open && !done) { done = true; fill(d); } };
+  d.addEventListener('toggle', () => { d.open ? taOpen.add(id) : taOpen.delete(id); go(); }); requestAnimationFrame(go);
+  return d;
+}
+function diffPre(lines) { const pre = h('pre', {class: 'ta-pre'});
+  lines.forEach(l => pre.append(h('span', {class: l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : '', text: l + '\n'})));
+  return pre; }
+async function taLoadPolicy(hash) {
+  if (taPolicy?.current?.hash === hash) return taPolicy;
+  const r = await fetch('api/tspolicy', {cache: 'no-store'}); if (!r.ok) throw new Error('HTTP ' + r.status);
+  return taPolicy = await r.json(); }
+function renderTsAdmin() {
+  const box = $('#tsadmin'); if (!box) return; const hs = HS();
+  if (!hs) { emptyBox(box, 'Waiting for host status…'); return; }
+  const a = hs.tsAdmin || {};
+  const key = JSON.stringify([a.checkedAt, a.error, a.ok, Math.floor(Date.now() / 600e3)]); if (key === taKey && box.childNodes.length) return; taKey = key;
+  box.replaceChildren();
+  if (!a.configured) {
+    box.append(h('div', {class: 'empty', text: 'Not set up yet: needs a read-only Tailscale OAuth client.'}),
+      h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'Admin console → Settings → OAuth clients → Generate, scopes Devices: Core (read) and Policy File (read). Put TS_OAUTH_CLIENT_ID and TS_OAUTH_CLIENT_SECRET in /etc/vpsdash-tsapi/env (root, 0600); the next minute picks it up.'}));
+    return; }
+  if (!a.ok) krow(box, 'Last check', `failed: ${a.error}` + (a.checkedAt ? ` · showing data from ${ago(a.checkedAt)}` : ''), 'bad');
+  const ds = a.devices || [], now = Date.now();
+  if (ds.length) {
+    const conn = ds.filter(d => d.connected).length, upd = ds.filter(d => d.updateAvailable).length, pend = ds.filter(d => !d.authorized).length;
+    const keyOn = ds.filter(d => d.expires);
+    setText('#taSub', `${ds.length} devices · ${conn} connected to Tailscale` + (upd ? ` · ${upd} with a client update` : '') + (pend ? ` · ${pend} waiting for approval` : '') +
+      ` · key expiry ${keyOn.length ? `on for ${keyOn.length}` : 'off on every device'}` + (a.ok ? ` · checked ${ago(a.checkedAt)}` : '') + '. Read-only.');
+    const recent = new Map((a.events || []).filter(e => e.kind === 'joined' && now / 1000 - e.t < 7 * 86400).map(e => [e.id, e.t]));
+    const t = h('table'); t.append(h('thead', null, h('tr', null, ...['Device', 'Owner', 'OS · client', 'Last seen', 'Node key', 'Notes'].map(x => h('th', {text: x})))));
+    const tb = h('tbody');
+    ds.forEach(d => {
+      const notes = h('td');
+      const tag = (txt, cls, tip) => { const s = h('span', {class: cls ? 'status ' + cls : 'tag', text: txt}); if (tip) s.title = tip; notes.append(s, ' '); };
+      if (!d.authorized) tag('needs approval', 'bad', 'Approve or remove it in the admin console');
+      if (recent.has(d.id)) tag('new · ' + ago(recent.get(d.id)), 'warn', 'Joined the tailnet in the last 7 days');
+      if (d.external) tag('shared in', null, 'A device shared into this tailnet from another one');
+      if (d.exitNode) tag('exit node');
+      if (d.routes.length) tag('routes ' + d.routes.join(', '));
+      if (d.routesPending.length) tag('routes waiting: ' + d.routesPending.join(', '), 'warn', 'Advertised but not approved in the admin console');
+      if (d.blocksIncoming) tag('shields up', null, 'Blocks incoming connections');
+      const kd = d.expires ? (Date.parse(d.expires) - now) / 86400e3 : null;
+      const keyCell = h('td', {text: d.expires ? keyText({keyExpiry: d.expires}) : 'expiry disabled'});
+      if (kd != null && kd < 14) keyCell.className = 'warn-text';
+      const ver = h('td', null, d.os || '—', h('div', {class: 'muted mono', style: 'font-size:11px', text: (d.version || '') + (d.updateAvailable ? ' · update available' : '')}));
+      if (d.updateAvailable) ver.lastChild.style.color = 'var(--warning)';
+      tb.append(h('tr', null,
+        h('td', null, h('span', {class: 'status ' + (d.connected ? 'good' : 'off'), text: d.name}), h('div', {class: 'muted mono', style: 'font-size:11px', text: d.ip || ''})),
+        h('td', {text: d.user || d.tags.join(' ') || '—'}), ver,
+        h('td', {text: d.connected ? 'now' : d.lastSeen ? ago(d.lastSeen) : '—', title: d.created ? 'added ' + whenShort(d.created) : ''}),
+        keyCell, notes)); });
+    t.append(tb); box.append(h('div', {class: 'scroll'}, t));
+  }
+  const p = a.policy || {};
+  if (!p.ok) { krow(box, 'Policy file', p.error || 'not fetched yet', p.error ? 'bad' : null); return; }
+  const vs = p.versions || [], changes = vs.filter(v => !v.first);
+  krow(box, 'Policy file', `${p.lines} lines · ` + (changes.length ? `last changed ${whenShort(p.changedAt * 1000)} (${ago(p.changedAt)})` : `unchanged since this card started watching it ${ago(vs[vs.length - 1]?.t)}`) + ` · ${p.hash}`,
+    changes.length && now / 1000 - p.changedAt < 86400 ? 'warn' : null);
+  box.append(taDetails('policy', 'Current policy file', d => {
+    const pre = h('pre', {class: 'ta-pre', text: 'Loading…'}); d.append(pre);
+    taLoadPolicy(p.hash).then(j => { pre.textContent = j.current?.text || ''; }).catch(e => { pre.textContent = 'Could not load: ' + e.message; }); }));
+  if (changes.length) box.append(taDetails('changes', `Changes (${changes.length} seen, newest first)`, d => {
+    taLoadPolicy(p.hash).then(j => { (j.versions || []).filter(v => !v.first).forEach(v => {
+        const inner = taDetails('v' + v.hash, `${whenShort(v.t * 1000)} · +${v.added} / -${v.removed} lines · ${v.hash}`, dd => dd.append(diffPre(v.diff || [])));
+        inner.style.marginLeft = '12px'; d.append(inner); }); })
+      .catch(e => d.append(h('div', {class: 'muted', text: 'Could not load: ' + e.message}))); }));
+  box.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'Changes are noticed within 10 minutes; the last 20 versions are kept. Edit the policy in the admin console. Run now: vpsdash-hoststatus --tsadmin'}));
+}
+
 function peerName(ip) { const ts = LIVE?.tailscale; if (!ts?.ok) return null;
   return [...(ts.peers || []), ts.self].find(p => p && p.ip === ip)?.name || null; }
 function renderSsh() {
@@ -1763,10 +2096,15 @@ function renderDockwatch() {
   krow(box, 'Last check', last ? `${whenShort(last.t)} · scanned ${last.scanned}, updated ${last.updated}, failed ${last.failed}${last.manual ? ' · Check now' : ''}` : 'none yet since the logs start', last && last.failed ? 'bad' : null);
   krow(box, 'Next check', d.nextRun ? `${whenShort(d.nextRun)} (every ${nf(d.interval / 3600)} h)` : 'unknown');
   renderCheckNow(box, d);
+  const av = d.available || [];   // monitor-only containers: update by hand (Dockge "Update")
+  if (av.length) { box.append(h('div', {class: 'sect', text: `Update waiting · monitor-only (${av.length})`}));
+    av.forEach(u => krow(box, u.container, `${u.image.replace(/^docker\.io\//, '')} · new image found ${whenShort(u.t)} · update in Dockge`, 'warn')); }
   const ups = (d.updates || []).slice().reverse();
   box.append(h('div', {class: 'sect', text: `Images replaced · last 90 days (${ups.length}${ups.length >= 20 ? '+' : ''})`}));
   if (!ups.length) krow(box, '—', 'no updates');
   ups.slice(0, 6).forEach(u => krow(box, whenShort(u.t), u.error ? u.error : u.image.replace(/^docker\.io\//, ''), u.error ? 'bad' : null));
+  const mo = (d.images || []).filter(i => i.monitorOnly).map(i => i.container);
+  if (mo.length) box.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: `Monitor-only (checked, never updated automatically): ${mo.join(', ')}`}));
   const imgs = d.images || [];
   if (imgs.length) { box.append(h('div', {class: 'sect', text: 'Running images'}));
     const t = h('table'); t.append(h('thead', null, h('tr', null, h('th', {text: 'Container'}), h('th', {'data-num': '', text: 'Image built'}), h('th', {'data-num': '', text: 'Recreated'}))));
@@ -1846,10 +2184,10 @@ const DEFAULT_LAYOUT = {
   tabs: {
     status: ['monitors', 'nowplaying', 'backup', 'bandwidth', 'timeline'],
     security: ['geomap', 'prot', 'ssh', 'banlist', 'exposure', 'netaudit', 'pqcheck', 'banscen'],
-    traffic: ['requests', 'scanner', 'errors', 'topology', 'tailnet', 'peers'],
+    traffic: ['requests', 'scanner', 'errors', 'topology', 'tailnet', 'peers', 'tsadmin'],
     system: ['cpu', 'mem', 'disk', 'services', 'memctr', 'maint', 'dockwatch', 'dockerdisk'],
   }};
-const SPAN = {dockerdisk: 6, timeline: 12, geomap: 12, exposure: 6, netaudit: 6, pqcheck: 6, monitors: 4, nowplaying: 4, backup: 4, bandwidth: 12, prot: 4, ssh: 4, banlist: 4, banscen: 12,
+const SPAN = {tsadmin: 12, dockerdisk: 6, timeline: 12, geomap: 12, exposure: 6, netaudit: 6, pqcheck: 6, monitors: 4, nowplaying: 4, backup: 4, bandwidth: 12, prot: 4, ssh: 4, banlist: 4, banscen: 12,
   requests: 8, scanner: 4, errors: 5, topology: 7, tailnet: 12, peers: 12, cpu: 4, mem: 4, disk: 4, services: 8, memctr: 4, maint: 6, dockwatch: 6};
 const CARDS = {}; document.querySelectorAll('#root .card[data-card]').forEach(c => { CARDS[c.dataset.card] = c; });
 const isKpi = id => id.startsWith('t-');
@@ -1961,7 +2299,7 @@ function updateBadges() {
 
 // ---------- Polling ----------
 function renderLive() { renderTiles(); renderHistory(); renderMem(); renderMonitors(); renderServices(); renderDetail(); renderTraffic(); renderCrowdsec(); renderPeers(); renderTailnet(); renderBackup();
-  renderMaint(); renderProt(); renderExposure(); renderPqcheck(); renderNetaudit(); renderSsh(); renderGeo(); renderErrors(); renderDockwatch(); renderDockerDisk(); renderBandwidth(); renderNowPlaying(); renderTopology();
+  renderMaint(); renderProt(); renderExposure(); renderPqcheck(); renderNetaudit(); renderSsh(); renderGeo(); renderErrors(); renderDockwatch(); renderDockerDisk(); renderTsAdmin(); renderBandwidth(); renderNowPlaying(); renderTopology();
   if (typeof updateBadges === 'function') updateBadges(); }
 const renderAll = renderLive;
 function setSrc(sel, part, label) {
@@ -1999,6 +2337,12 @@ function hostAlerts() {
     .forEach(r => out.push(`Post-quantum check: ${r.protocol} ${r.host}:${r.port} negotiates ${r.negotiated || r.status} (${r.status})`));
   else if (pq.checkedAt || pq.error) out.push('Post-quantum check failed: ' + pq.error);
   if (pq.ok && Date.now() / 1000 - pq.checkedAt > 8 * 86400) out.push(`Post-quantum check last ran ${ago(pq.checkedAt)}`);
+  keyList().forEach(p => { const d = keyDays(p);   // keep in step with tskey:* in vpsdash-alerts
+    if (p.expired || (d != null && d <= 0)) out.push(`Tailscale key for ${p.name} has expired: it is cut off until re-authenticated`);
+    else if (d != null && d < 14) out.push(`Tailscale key for ${p.name} ${keyText(p)}`); });
+  const ta = hs.tsAdmin || {};   // keep in step with tsauth:* / tsadmin:error in vpsdash-alerts
+  (ta.devices || []).filter(d => !d.authorized).forEach(d => out.push(`Tailnet device ${d.name} is waiting for approval in the admin console`));
+  if (ta.configured && !ta.ok && Date.now() / 1000 - (ta.checkedAt || 0) > 1800) out.push('Tailscale API check failed: ' + ta.error);
   const bw = LIVE?.bandwidth;
   if (bw?.ok && bw.capBytes && bw.projected > bw.capBytes * 0.8) out.push(`Bandwidth is projected to reach ${Math.round(bw.projected / bw.capBytes * 100)}% of the monthly cap`);
   return out;
@@ -2055,7 +2399,8 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderAll)
 let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(renderAll, 120); });
 
 showTab((location.hash.slice(1) in PANELS && location.hash.slice(1)) || (() => { try { return localStorage.getItem('tab'); } catch (_) { return null; } })() || 'status');
-poll(); schedule();
+async function loadMe() { try { const r = await fetch('api/me', {cache: 'no-store'}); if (r.ok) { ME = await r.json(); renderAll(); } } catch (_) {} }
+poll(); schedule(); loadMe();
 </script>
 </body>
 </html>

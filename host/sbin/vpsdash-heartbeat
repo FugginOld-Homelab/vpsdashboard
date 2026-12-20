@@ -1,0 +1,11 @@
+#!/bin/sh
+# Dead-man's switch: tell an outside monitor (healthchecks.io or compatible) that this VPS is alive.
+# If the pings stop (VPS down, network down, Docker or the dashboard broken), the outside service alerts you;
+# vpsdash-alerts can't, because it runs here. HC_URL comes from /etc/vpsdash-heartbeat/env.
+# Sends /fail when the dashboard API doesn't answer, so a broken dashboard/alert pipeline is reported too.
+[ -n "$HC_URL" ] || { echo "HC_URL not set in /etc/vpsdash-heartbeat/env"; exit 0; }
+if curl -fsS -m 20 -o /dev/null http://127.0.0.1:${DASHBOARD_PORT:-8095}/ 2>/dev/null; then
+  curl -fsS -m 10 --retry 3 -o /dev/null "$HC_URL"
+else
+  curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "VPS Dashboard (127.0.0.1:${DASHBOARD_PORT:-8095}) is not answering" "$HC_URL/fail"
+fi

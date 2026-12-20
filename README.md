@@ -16,10 +16,12 @@ installed as an app (PWA, needs HTTPS).
 | Monitors | [Uptime Kuma](https://uptime.kuma.pet) `/metrics` | API key |
 | Requests by host, internet clients, scanners | Nginx Proxy Manager access logs (mounted read-only) | NPM data dir |
 | Bans, alerts | CrowdSec LAPI | `cscli bouncers add vps-dashboard` |
-| Tailnet map, peers, per-service traffic, latency | Tailscale LocalAPI socket (read-only GET) + `tsacct` nft counters | Tailscale |
+| Tailnet map (links styled by path: direct, peer relay or DERP), peers, per-service traffic, latency, node key expiry | Tailscale LocalAPI socket (read-only GET) + `tsacct` nft counters | Tailscale |
+| Tailnet devices & policy: every device as the admin console sees it (owner, client version and updates, last seen, key expiry, approval, routes) and the policy file with a diff per change | Tailscale API (read-only OAuth client), in the collector every 10 min → `status.json` + `tspolicy.json` | `/etc/vpsdash-tsapi/env`, see below |
 | Now playing | Plex `/status/sessions`, Jellyfin `/Sessions` | token / API key |
 | Maintenance, reboot-required, apt, unattended-upgrades, SSH logins, public exposure check, Dockwatch, post-quantum check | `vpsdash-hoststatus` (root, every minute) → `/var/lib/vpsdash-hoststatus/status.json` | installed by `install.sh` |
 | Where traffic comes from (world map) | same collector, every 10 min → `geo.json` | `python3-maxminddb` + CrowdSec's GeoLite2 DBs |
+| Tailnet map **US map** view (devices and web visitors placed by GeoIP of their public address; home at `HOME_LATLON`, else GeoIP of `HOME_IP`) | same collector: `tailnet.geo` every minute, visitor locations in `geo.json` | as above. State outlines: US Census Bureau (public domain) via [us-atlas](https://github.com/topojson/us-atlas) 3.0.1, simplified, in `static/us-states.json` |
 | Tailnet grant audit | `vpsdash-netaudit` (root, nmap over `tailscale0`, every 6 h) | `--netaudit` |
 | Backups | `/var/lib/vpsdash-backup/status.json` | `--backup` (restic), or any job that writes that file |
 | Update button (Maintenance card) | `vpsdash-upgrade` (root, on request) | `--update-button` |
@@ -30,6 +32,7 @@ installed as an app (PWA, needs HTTPS).
 | Dockwatch **Check now** | Dockwatch HTTP API (`/v1/update`) | `DOCKWATCH_API_TOKEN` in `.env` |
 | Restore test row (Backups card) | `vpsdash-restore-test` (root, monthly) | `--restore-test` (needs `--backup`) |
 | Dashboard code (Maintenance card): repo updates / local changes | collector: GitHub API every 6 h, file hashes every 10 min | none (`install.sh` records the commit) |
+| Dashboard code buttons: **Update dashboard**, **Check GitHub now** | `vpsdash-dashupdate` → `vpsdash-dashboard-update` (root, on request) | `--dashboard-update-button` |
 | Push alerts to your phone | `vpsdash-alerts` (every minute) → ntfy | `--alerts`, see `extras/ntfy/README.md` |
 
 Every source is optional. When a source isn't configured, its card says so.
@@ -45,7 +48,7 @@ Admin UIs bind to `127.0.0.1` and are published on the tailnet with `tailscale s
 ```bash
 apt install python3 nftables python3-maxminddb      # do NOT enable nftables.service
 git clone https://github.com/FugginOld-Homelab/vpsdashboard && cd vpsdashboard
-./install.sh                    # options: --netaudit --backup --update-button --reboot-button --alerts --restore-test
+./install.sh                    # options: --netaudit --backup --update-button --reboot-button --alerts --restore-test --heartbeat --dashboard-update-button
 ```
 
 `install.sh` copies the stack to `/opt/stacks/vps-dashboard` (override with `STACK_DIR=`). It
@@ -82,8 +85,45 @@ unit `vpsdash-upgrade.path` sees it and starts the fixed job `vpsdash-upgrade`, 
 contents apart from the `Tailscale-User-Login` of whoever clicked. Status: `/var/lib/vpsdash-hoststatus/upgrade.json`,
 full output: `/var/log/vpsdash-upgrade.log` (root only).
 
-The dashboard has no login of its own: **anyone who can open it can press the button**, so limit who
-reaches it with your tailnet policy. Without `--update-button` the button stays hidden.
+Only the logins in `ADMIN_LOGINS` can press it (see [Who can press the buttons](#who-can-press-the-buttons)).
+Without `--update-button` the button stays hidden.
+
+### Who can press the buttons
+
+The dashboard has no password. Every action (`POST /api/update`, `/api/reboot`, `/api/dockwatch`,
+`/api/dashupdate`) is refused with 403 unless the request's `Tailscale-User-Login` is listed in
+`ADMIN_LOGINS` in `.env` (comma-separated). `tailscale serve` deletes any `Tailscale-User-Login` a
+client sends and sets it from its own WhoIs, and only for devices owned by a user, so:
+
+- tagged devices, `curl` on the server and SSH tunnels to `127.0.0.1:8095` can look but not act;
+- an empty `ADMIN_LOGINS` means nobody can act (it fails closed). **After updating from an older
+  version, add your login there and run `docker compose up -d`, or the buttons stay greyed out;**
+- only a process on the server itself could forge the header, since the dashboard binds to
+  `127.0.0.1`.
+
+`GET /api/me` says who you are and whether you're an admin; the page greys the buttons out for
+everyone else, with a tooltip saying why. Everyone the tailnet lets in can still read every card.
+
+### Tailnet devices & policy (optional)
+
+A read-only card (Traffic & network tab) from the Tailscale API: every device on the tailnet,
+including offline ones and ones this server has no grant to, with owner or tags, OS, client version
+and whether an update is available, last seen, key expiry, approval state, exit node and routes
+(including routes waiting for approval), plus the policy file and a diff for every change it notices
+(the last 20 versions are kept).
+
+1. Admin console → Settings → OAuth clients → **Generate**, with only **Devices: Core → Read** and
+   **Policy File → Read**.
+2. `install -d -m 700 /etc/vpsdash-tsapi && install -m 600 host/etc/tsapi.env.example /etc/vpsdash-tsapi/env`,
+   then fill in the ID and secret.
+
+The collector picks it up within a minute (`vpsdash-hoststatus --tsadmin` forces a run). The secret
+stays in that root-only file; the container only sees the result. Everyone who can open the
+dashboard can read the policy text (`/api/tspolicy`). The first run only records what exists; after
+that, a new device, a removed device and a policy change go to the Activity timeline, and with
+`--alerts` you get a push for a new device, a device waiting for approval, a policy change, and the
+API check failing for 30 minutes. Node key expiry alerts (under 14 days, or expired) use this
+device list when it's set up, otherwise the peers the server sees itself.
 
 ### Reboot button (optional)
 
@@ -102,12 +142,22 @@ talk to localhost). It reads the dashboard's own `/api/live` and sends the same 
 banner shows to [ntfy](https://ntfy.sh): data sources down, firewall or CrowdSec bouncer problems,
 unexpected public ports, tailnet grant drift, stopped key units, a failing post-quantum check,
 failing containers, disk over 85 %, the bandwidth cap, Uptime Kuma monitors down or certificates
-under 14 days, backup or restore-test problems, new commits in this repo, and the dashboard itself
-being unreachable. One message per problem,
+under 14 days, backup or restore-test problems, new commits in this repo, Tailscale node keys
+expiring within 14 days, tailnet devices joining or waiting for approval, policy file changes, and
+the dashboard itself being unreachable. One message per problem,
 a reminder every 24 h, "Resolved" after two clean runs, at most 8 messages per run. SSH logins from
 outside the tailnet alert immediately at top priority. Set it up with `extras/ntfy/README.md`
 (private ntfy server reachable only over the tailnet), then put the token in
 `/etc/vpsdash-alerts/env` and run the `--test` command shown there.
+
+### Heartbeat: alerts when the whole VPS goes down (optional)
+
+Push alerts run on the VPS, so they can't tell you the VPS itself is down. `--heartbeat` pings an
+outside monitor every 2 minutes ([healthchecks.io](https://healthchecks.io), free tier, or a
+self-hosted Healthchecks elsewhere); when the pings stop, it notifies you (email, Telegram, Signal,
+ntfy.sh, ...). It sends `/fail` instead when the dashboard doesn't answer. Create a check with period
+2 min and grace 5 min, put its ping URL in `/etc/vpsdash-heartbeat/env` as `HC_URL`, then
+`systemctl start vpsdash-heartbeat` and watch the check turn green.
 
 ### Container health
 
@@ -126,6 +176,11 @@ turns the schedule off), a token in `DOCKWATCH_HTTP_API_TOKEN`, and publish its 
 `127.0.0.1:8097`. Put the same token in the dashboard's `.env` as `DOCKWATCH_API_TOKEN`. A scan
 updates anything stale, exactly like the scheduled run.
 
+Containers labelled `com.centurylinklabs.dockwatch.monitor-only: "true"` are checked but never
+updated by Dockwatch. A newer image for one shows as **Update waiting** on the card (and one
+low-priority push), until you update that stack by hand, for example with Dockge's Update button.
+Worth doing for the reverse proxy, which every public site depends on.
+
 ### Restore test (optional)
 
 `--restore-test` runs `vpsdash-restore-test` on the 1st of each month at 04:30 (server time). It restores
@@ -140,8 +195,39 @@ fails or is over 40 days old. Run it now: `systemctl start vpsdash-restore-test`
 `install.sh` records the commit you installed from (`vpsdash-dashboard-synced`, file
 `/etc/vpsdash/sync.json`, which also holds a hash of every installed file). The Maintenance card then
 shows newer commits on GitHub (checked every 6 h, unauthenticated API) and installed files you have
-changed since. For a fork, run `vpsdash-dashboard-synced <commit> --repo you/yourfork`. After
-updating, run `install.sh` again or `vpsdash-dashboard-synced <commit>`.
+changed since. For a fork, run `vpsdash-dashboard-synced <commit> --repo you/yourfork`.
+
+### Updating
+
+Keep the checkout you installed from: `install.sh` writes its path (`REPO_DIR`) to
+`/etc/vpsdash/vpsdash.env`. To bring in new commits, run as root:
+
+```bash
+vpsdash-dashboard-update            # shows the new commits, asks, then updates (--check: only show)
+```
+
+It fetches `origin/main` and 3-way merges every file that changed since the recorded commit into the
+installed copy, so your own edits to `server.py`, `index.html` or the host scripts stay. If a file
+changed both in the repo and on your server, nothing is changed and the merged copies (with
+`<<<<<<<` marks) go to `/var/lib/vpsdash-update/`; fix the installed file by hand, then run
+`vpsdash-dashboard-synced <commit>`. If the commits came from your own server (you ported them),
+`--keep-local` keeps the installed version of the conflicting files. Replaced files are saved in
+`/var/lib/vpsdash-update/` and put back if the dashboard isn't healthy within 90 s. New optional
+units are copied but not enabled, and config (`.env`, `services.json`, `/etc/vpsdash*`) and the host
+firewall are never touched. Running `install.sh` again also works, but it overwrites local edits.
+
+Pending features listed under "Not in repo yet" (`vpsdash-dashboard-synced <commit> --pending "…"`)
+are asked about after each update, and each one has an **In repo now** button when the buttons below
+are installed.
+
+**Buttons (optional).** With `--dashboard-update-button`, the Dashboard code section gets **Update
+dashboard (N commits)** when GitHub has newer commits, **Check GitHub now**, and after a conflict
+**Keep this server's version and update the rest**. Same pattern as the Update button: the page
+asks the backend to drop a request in `/var/lib/vpsdash-actions`, and the root unit
+`vpsdash-dashupdate.path` runs `vpsdash-dashboard-update --yes`. Status in
+`/var/lib/vpsdash-hoststatus/dashupdate.json`, full output in `/var/log/vpsdash-dashupdate.log`.
+Only `ADMIN_LOGINS` can press it, and it runs whatever is on your repo's `main` as root, so only use
+it with a repo you control.
 
 ### Host firewall (optional, careful)
 
@@ -177,9 +263,10 @@ dashboard/            -> /opt/stacks/vps-dashboard
   app/static/         index.html (whole UI), PWA manifest + icons, world map
 host/
   sbin/               vpsdash-hoststatus, -netaudit, -backup, -upgrade, -reboot, -alerts,
-                      -restore-test, -dashboard-synced
+                      -restore-test, -dashboard-synced, -dashboard-update, -dashupdate
   systemd/            their units/timers/paths, tsacct.service, hostfw.service
   etc/                nftables-tsacct.nft (counters only), nftables-hostfw.nft, config examples
+                      (tsapi.env.example: Tailscale API for the devices & policy card)
 extras/ntfy/          private ntfy server for push alerts
 install.sh
 ```

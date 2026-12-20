@@ -1,0 +1,125 @@
+#!/usr/bin/python3 -I
+"""Dashboard code buttons on the VPS Dashboard's Maintenance card (install.sh --dashboard-update-button).
+
+Started (as root) by vpsdash-dashupdate.path when the dashboard container (uid 65534) creates
+/var/lib/vpsdash-actions/dashupdate.request. The request holds who asked and one of a fixed set of modes;
+nothing else in it is used, so it can only start these jobs:
+  check       ask GitHub for new commits now (vpsdash-hoststatus --repo-sync)
+  update      vpsdash-dashboard-update --yes (changes nothing on a conflict)
+  keep-local  vpsdash-dashboard-update --yes --keep-local (after a conflict, for commits ported from here)
+  clear       remove one entry, which must already be on the list, from the "Not in repo yet" list in sync.json
+Status goes to /var/lib/vpsdash-hoststatus/dashupdate.json (0644, no secrets), the full output to
+/var/log/vpsdash-dashupdate.log (root only).
+"""
+import fcntl, json, os, re, subprocess, time
+
+REQ = "/var/lib/vpsdash-actions/dashupdate.request"
+OUT = "/var/lib/vpsdash-hoststatus/dashupdate.json"
+LOG = "/var/log/vpsdash-dashupdate.log"
+SYNC = "/etc/vpsdash/sync.json"
+UPDATE = "/usr/local/sbin/vpsdash-dashboard-update"
+HOSTSTATUS = "/usr/local/sbin/vpsdash-hoststatus"
+MODES = ("check", "update", "keep-local", "clear")
+
+
+def write(doc):
+    tmp = OUT + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(doc, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, OUT)
+
+
+def take_request():
+    """Read the request (never follow a symlink, at most 4 KiB), then remove it."""
+    req = {}
+    try:
+        fd = os.open(REQ, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if os.fstat(fd).st_size <= 4096:
+                req = json.loads(os.read(fd, 4096) or b"{}")
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
+    try:
+        os.unlink(REQ)
+    except FileNotFoundError:
+        pass
+    if not isinstance(req, dict):
+        req = {}
+    by = re.sub(r"[^\w@.+\- ]", "", str(req.get("by") or ""))[:80] or None
+    mode = req.get("mode") if req.get("mode") in MODES else None
+    item = str(req.get("item") or "")[:300]
+    return by, mode, item
+
+
+def run(cmd, log, timeout=900):
+    log.write(f"\n$ {' '.join(cmd)}\n"); log.flush()
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, timeout=timeout)
+    log.write(p.stdout); log.flush()
+    return p.returncode, p.stdout
+
+
+def clear_pending(item):
+    """Remove one existing entry from the pending list; everything else in the marker stays as it is."""
+    with open(SYNC) as f:
+        fcntl.flock(f, fcntl.LOCK_SH)
+        m = json.load(f)
+    pending = m.get("pending") or []
+    if item not in pending:
+        raise RuntimeError("that entry is not on the list (any more)")
+    m["pending"] = [p for p in pending if p != item]
+    tmp = SYNC + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(m, f)
+    os.chmod(tmp, os.stat(SYNC).st_mode & 0o777)
+    os.replace(tmp, SYNC)
+
+
+def main():
+    by, mode, item = take_request()
+    doc = {"state": "running", "mode": mode, "startedAt": time.time(), "requestedBy": by}
+    if not mode:
+        doc.update(state="error", message="unknown request", finishedAt=time.time())
+        write(doc)
+        return
+    write(doc)
+    with open(LOG, "a") as log:
+        os.chmod(LOG, 0o600)
+        log.write(f"\n===== {time.strftime('%F %T %Z')} {mode} requested by {by or 'unknown'}\n")
+        try:
+            if mode == "check":
+                run([HOSTSTATUS, "--repo-sync"], log, 120)
+                doc.update(state="ok", message="Checked GitHub")
+            elif mode == "clear":
+                clear_pending(item)
+                log.write(f"cleared pending entry: {item}\n")
+                doc.update(state="ok", message=f"Removed '{item}' from the list")
+            else:
+                code, out = run([UPDATE, "--yes"] + (["--keep-local"] if mode == "keep-local" else []), log)
+                lines = out.splitlines()
+                conflicts = [l.split("CONFLICT", 1)[1].strip() for l in lines if l.strip().startswith("CONFLICT ")]
+                kept = [l.split("keep", 1)[1].split("(")[0].strip() for l in lines if l.strip().startswith("keep ")]
+                doc["output"] = [l for l in lines if l.strip()][-40:]
+                if conflicts:
+                    doc.update(state="conflict", conflicts=conflicts,
+                               message=f"{len(conflicts)} file{'s' if len(conflicts) > 1 else ''} changed on both sides: nothing was changed")
+                elif code:
+                    err = next((l for l in reversed(lines) if l.startswith("error:")), lines[-1] if lines else "failed")
+                    doc.update(state="error", message=err.removeprefix("error: ")[:300])
+                else:
+                    to = next((l for l in lines if l.startswith(("Now in step with", "Up to date"))), "Done")
+                    doc.update(state="ok", message=to, kept=kept)
+        except Exception as e:
+            doc.update(state="error", message=f"{type(e).__name__}: {str(e)[:200]}")
+        doc["finishedAt"] = time.time()
+        log.write(f"----- {doc['state']}: {doc.get('message')}\n")
+    write(doc)
+    if mode == "clear":
+        subprocess.run([HOSTSTATUS, "--repo-sync"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["systemctl", "start", "--no-block", "vpsdash-hoststatus.service"])   # refresh the card now
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,356 @@
+#!/usr/bin/python3 -I
+"""Bring new commits of the repo into an installed VPS Dashboard, keeping local edits.
+
+  vpsdash-dashboard-update           show what is new, ask, then update
+  vpsdash-dashboard-update --check   only show what would change
+  vpsdash-dashboard-update --diff    also print the line changes
+  vpsdash-dashboard-update --yes     don't ask
+  vpsdash-dashboard-update --keep-local
+                                     where a file conflicts, keep the installed version (for commits
+                                     that were ported from this server, so it already has them)
+
+Uses the git checkout install.sh ran from (REPO_DIR in /etc/vpsdash/vpsdash.env). Every changed file is
+3-way merged: what changed in the repo since the last sync (/etc/vpsdash/sync.json) goes into the installed
+file, and your own edits stay. If any file conflicts, nothing is changed. Replaced files are saved in
+/var/lib/vpsdash-update/<time>/ and put back if the dashboard isn't healthy afterwards. Never touched:
+.env, services.json, /etc/vpsdash*, the host firewall. New optional units are installed but not enabled.
+Re-running install.sh also updates, but it overwrites local edits to the installed files.
+"""
+import datetime as dt, fcntl, hashlib, json, os, subprocess, sys, tempfile, time, urllib.request
+
+
+def _env_file(path="/etc/vpsdash/vpsdash.env"):
+    out = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                k, sep, v = line.strip().partition("=")
+                if sep and not k.startswith("#"):
+                    out[k.strip()] = v.strip().strip('"\'')
+    except OSError:
+        pass
+    return out
+
+
+# Settings: environment first, then /etc/vpsdash/vpsdash.env. DASH_ROOT is for testing against a scratch copy
+# (set = no systemd actions).
+_CONF = _env_file()
+E = lambda k, d=None: os.environ.get(k) or _CONF.get(k) or d
+ROOT = os.environ.get("DASH_ROOT", "")
+REPO = E("REPO_DIR")
+URL = E("DASH_URL", "http://127.0.0.1:8095")
+WAIT = int(E("DASH_WAIT", "90"))
+STACK, SBIN, UNITS = E("STACK_DIR", "/opt/stacks/vps-dashboard"), "/usr/local/sbin", "/etc/systemd/system"
+SYNC = "/etc/vpsdash/sync.json"
+ARCHIVE = "/var/lib/vpsdash-update"
+SYNCED = SBIN + "/vpsdash-dashboard-synced"
+
+
+def die(msg):
+    sys.exit("error: " + msg)
+
+
+def run(cmd, check=True, **kw):
+    p = subprocess.run(cmd, capture_output=True, **kw)
+    if check and p.returncode:
+        die(f"{' '.join(cmd[:6])}: {(p.stderr or p.stdout).decode(errors='replace').strip()[-600:]}")
+    return p
+
+
+def git(*a, check=True):
+    return run(["git", "-C", REPO, *a], check=check)
+
+
+def target(path):
+    """Live path of a repo file, or None if this server has no copy of it."""
+    d, name = os.path.split(path)
+    if path == "dashboard/compose.yaml":
+        return STACK + "/compose.yaml"
+    if path.startswith("dashboard/app/"):
+        return STACK + path[len("dashboard"):]
+    if d == "host/sbin":
+        return f"{SBIN}/{name}"
+    if d == "host/systemd" and (name.startswith("vpsdash-") or name == "tsacct.service"):
+        return f"{UNITS}/{name}"
+    if path == "host/etc/nftables-tsacct.nft":
+        return "/etc/nftables-tsacct.nft"
+    return None
+
+
+def repo_file(ref, path):
+    data = git("show", f"{ref}:{path}").stdout
+    return data
+
+
+def read(p):
+    with open(p, "rb") as f:
+        return f.read()
+
+
+def write(p, data, mode):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + ".dash-new"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.chmod(tmp, mode)
+    os.replace(tmp, p)
+
+
+def merge(tmp, live, base, new):
+    """(merged bytes, conflict?)"""
+    if live == new or base == new:
+        return live, False
+    if live == base:
+        return new, False
+    if b"\0" in live + base + new:
+        return live, True
+    names = []
+    for n, d in (("live", live), ("base", base), ("repo", new)):
+        names.append(os.path.join(tmp, n))
+        with open(names[-1], "wb") as f:
+            f.write(d)
+    p = run(["git", "merge-file", "-p", "-L", "this server", "-L", "last sync", "-L", "repo", *names], check=False)
+    return p.stdout, p.returncode != 0
+
+
+def validate(tmp, live, data):
+    """Syntax check of a merged file; returns an error text or None."""
+    f = os.path.join(tmp, os.path.basename(live))
+    with open(f, "wb") as fh:
+        fh.write(data)
+    first = data.split(b"\n", 1)[0]
+    if live.endswith(".py") or (first.startswith(b"#!") and b"python" in first):
+        try:
+            compile(data, live, "exec")
+        except (SyntaxError, ValueError) as e:
+            return str(e)
+        return None
+    if first.startswith(b"#!") and first.rstrip().endswith(b"sh"):
+        p = run(["bash", "-n", f], check=False)
+    elif live.endswith("/compose.yaml"):
+        p = run(["docker", "compose", "--project-directory", ROOT + STACK, "-f", f, "config", "-q"], check=False)
+    elif live.endswith(".nft"):
+        p = run(["nft", "-c", "-f", f], check=False)
+    elif live.endswith((".json", ".webmanifest")):
+        try:
+            json.loads(data)
+        except ValueError as e:
+            return str(e)
+        return None
+    else:
+        return None
+    return p.stderr.decode(errors="replace").strip()[-400:] or "check failed" if p.returncode else None
+
+
+def healthy():
+    end = time.time() + WAIT
+    while time.time() < end:
+        try:
+            with urllib.request.urlopen(URL + "/healthz", timeout=5) as r:
+                ok = r.read() == b"ok"
+            with urllib.request.urlopen(URL + "/api/live", timeout=30) as r:
+                if ok and isinstance(json.load(r), dict):
+                    return True
+        except Exception:
+            pass
+        time.sleep(2)
+    return False
+
+
+def activate(paths):
+    """Reload what uses the changed files. Returns an error text or None."""
+    if not ROOT:
+        units = [os.path.basename(p) for p in paths if p.startswith(UNITS)]
+        if units:
+            if run(["systemctl", "daemon-reload"], check=False).returncode:
+                return "systemctl daemon-reload failed"
+            for u in units:   # only units already running; new optional ones stay off
+                if u.endswith((".timer", ".path")) and run(["systemctl", "is-active", "-q", u], check=False).returncode == 0:
+                    if run(["systemctl", "restart", u], check=False).returncode:
+                        return f"restarting {u} failed"
+        if "/etc/nftables-tsacct.nft" in paths or UNITS + "/tsacct.service" in paths:
+            if run(["systemctl", "restart", "tsacct.service"], check=False).returncode:
+                return "restarting tsacct.service failed"
+        if any(p.endswith("vpsdash-hoststatus") or "vpsdash-hoststatus." in p for p in paths):
+            if run(["systemctl", "start", "vpsdash-hoststatus.service"], check=False).returncode:
+                return "vpsdash-hoststatus failed (journalctl -u vpsdash-hoststatus)"
+    if any(p.startswith(STACK + "/") for p in paths):
+        p = run(["docker", "compose", "--project-directory", ROOT + STACK, "-f", ROOT + STACK + "/compose.yaml",
+                 "up", "-d", "--force-recreate"], check=False)
+        if p.returncode:
+            return "docker compose up failed: " + p.stderr.decode(errors="replace").strip()[-400:]
+    return None if healthy() else f"the dashboard did not answer properly within {WAIT} s"
+
+
+def review_pending(pending, log, ask):
+    """Pending features are local work not yet in the repo. The updater can't tell whether the commits it just brought in
+    are the port of one of them, so ask (one question per entry) instead of silently carrying them all forward."""
+    if not pending:
+        return pending
+    if not ask:
+        print("\nStill listed as not in the repo: " + "; ".join(pending) +
+              f"\nIf one of them came in with these commits, clear it: vpsdash-dashboard-synced <full sha> --pending <the rest>")
+        return pending
+    print("\nThese commits came in:\n" + log.rstrip() + "\n\nThe dashboard lists this local work as not in the repo yet:")
+    keep = []
+    for item in pending:
+        a = input(f"  Is '{item}' in the repo now? [y/N] ").strip().lower()
+        if a in ("y", "yes"):
+            print("    cleared")
+        else:
+            keep.append(item)
+    return keep
+
+
+def main():
+    args = sys.argv[1:]
+    if set(args) - {"--check", "--diff", "--yes", "--keep-local"}:
+        sys.exit(__doc__)
+    if os.geteuid():
+        die("run as root")
+    if not REPO or not os.path.isdir(os.path.join(REPO, ".git")):
+        die("set REPO_DIR=<path of your vpsdashboard git checkout> in /etc/vpsdash/vpsdash.env (install.sh does it)")
+    os.makedirs(ROOT + ARCHIVE, mode=0o700, exist_ok=True)
+    os.environ["STACK_DIR"] = STACK   # for vpsdash-dashboard-synced
+    lock = open("/run/vpsdash-dashboard-update.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        die("another update is running")
+
+    with open(ROOT + SYNC) as f:
+        marker = json.load(f)
+    base = marker["commit"]
+    git("fetch", "--quiet", "origin", "main")
+    new = git("rev-parse", "origin/main").stdout.decode().strip()
+    if git("merge-base", "--is-ancestor", base, new, check=False).returncode:
+        die(f"the last synced commit {base[:7]} is not part of origin/main, so there is nothing safe to merge from")
+    if base == new:
+        print(f"Up to date: the dashboard is in step with {new[:7]}, the newest commit on GitHub.")
+        return
+    print(f"New on GitHub ({base[:7]} -> {new[:7]}):")
+    log = git("log", "--reverse", "--format=  %h %s", f"{base}..{new}").stdout.decode()
+    print(log)
+
+    changes, conflicts, notes, bad = [], [], [], []   # changes: (live, old bytes or None, new bytes, mode)
+    with tempfile.TemporaryDirectory(prefix="dash-update-") as tmp:
+        raw = git("diff", "--name-status", "--no-renames", "-z", base, new).stdout.decode().split("\0")
+        for st, path in zip(raw[::2], raw[1::2]):
+            live = target(path)
+            if not live:
+                if path.startswith("host/") or path == "install.sh" or path.endswith("example"):
+                    notes.append(f"{path}: changed in the repo, not applied here (look at it if you need it)")
+                continue
+            there = os.path.isfile(ROOT + live)
+            if st == "D":
+                if there:
+                    notes.append(f"{live}: removed from the repo, kept here")
+                continue
+            if not there and st != "A":
+                notes.append(f"{live}: not installed here, skipped")
+                continue
+            want = repo_file(new, path)
+            if there:
+                old = read(ROOT + live)
+                out, conflict = merge(tmp, old, b"" if st == "A" else repo_file(base, path), want)
+                mode = os.stat(ROOT + live).st_mode & 0o777
+            else:
+                old, out, conflict, mode = None, want, False, 0o755 if live.startswith(SBIN) else 0o644
+                if live.endswith((".timer", ".path")):
+                    notes.append(f"{os.path.basename(live)}: new and not enabled; after any setup: systemctl enable --now {os.path.basename(live)}")
+            if conflict:
+                conflicts.append((live, out))
+            elif out != old:
+                err = validate(tmp, live, out)
+                if err:
+                    bad.append(f"{live}: {err}")
+                changes.append((live, old, out, mode))
+
+        for live, old, out, _ in changes:
+            print(f"  {'update' if old is not None else 'new   '} {live}")
+            if "--diff" in args and b"\0" not in out:
+                a, b = os.path.join(tmp, "a"), os.path.join(tmp, "b")
+                with open(a, "wb") as f:
+                    f.write(old or b"")
+                with open(b, "wb") as f:
+                    f.write(out)
+                print(run(["diff", "-u", "--label", live, "--label", live + " (updated)", a, b], check=False).stdout.decode(errors="replace"))
+        if not changes and not conflicts:
+            print("  No live file needs to change.")
+        for n in notes:
+            print("  note:", n)
+
+    if conflicts and "--keep-local" in args:
+        for live, _ in conflicts:
+            print(f"  keep     {live} (this server's version, --keep-local)")
+        conflicts = []
+    if conflicts:
+        d = tempfile.mkdtemp(prefix="dashboard-update-conflicts-", dir=ROOT + ARCHIVE)
+        for live, out in conflicts:
+            write(d + live, out, 0o600)
+            print(f"  CONFLICT {live}")
+        hint = ""
+        if marker.get("pending"):
+            hint = ("\nIf these commits were ported from this server (pending here: " + "; ".join(marker["pending"]) +
+                    "), this server already has them: run again with --keep-local.")
+        die(f"the repo and this server changed the same lines. Nothing was changed. Merged copies with <<<<<<< marks are in {d}{hint}")
+    if bad:
+        die("a merged file is not valid, nothing was changed:\n  " + "\n  ".join(bad))
+    if "--check" in args:
+        print("\nNothing was changed (--check).")
+        return
+    if "--yes" not in args:
+        if not sys.stdin.isatty():
+            die("not a terminal: add --yes to update without asking")
+        if input("\nUpdate now? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Nothing was changed.")
+            return
+
+    pending = list(marker.get("pending") or [])
+    if changes:
+        # local edits the repo doesn't have yet would be hidden by the new marker: carry them over
+        for live, h in (marker.get("files") or {}).items():
+            if os.path.isfile(ROOT + live) and hashlib.sha256(read(ROOT + live)).hexdigest() != h:
+                note = f"Local changes in {os.path.basename(live)}"
+                if note not in pending:
+                    pending.append(note)
+        save = f"{ROOT}{ARCHIVE}/dashboard-update-{dt.datetime.now():%Y%m%d-%H%M%S}"
+        os.makedirs(save, mode=0o700)
+        for live, old, _, mode in changes:
+            if old is not None:
+                write(save + live, old, mode)
+        paths = [c[0] for c in changes]
+        try:
+            for live, _, out, mode in changes:
+                write(ROOT + live, out, mode)
+            err = activate(paths)
+        except (Exception, KeyboardInterrupt) as e:
+            err = f"{type(e).__name__}: {e}"
+        if err:
+            print(f"Update failed: {err}\nPutting the previous files back ...")
+            for live, old, _, mode in changes:
+                if old is not None:
+                    write(ROOT + live, old, mode)
+                elif os.path.exists(ROOT + live):
+                    os.remove(ROOT + live)
+            again = activate(paths)
+            die("the update was undone" + (f", but there is still a problem: {again}" if again else " and the dashboard works again")
+                + f". Copies of the previous files: {save}")
+        print(f"Updated {len(changes)} file(s); the dashboard is healthy. Previous files: {save}")
+
+    pending = review_pending(pending, log, "--yes" not in args and sys.stdin.isatty())
+    if ROOT:
+        marker.update(commit=new, pending=pending)
+        with open(ROOT + SYNC, "w") as f:
+            json.dump(marker, f)
+    else:
+        run([SYNCED, new] + (["--pending", *pending] if pending else []))
+        run(["/usr/local/sbin/vpsdash-hoststatus", "--repo-sync"], check=False)
+    print(f"Now in step with {new[:7]}.")
+    if git("rev-parse", "--abbrev-ref", "HEAD").stdout.decode().strip() != "main" or \
+            git("merge", "--ff-only", "--quiet", "origin/main", check=False).returncode:
+        print(f"note: the checkout {REPO} has work of its own and was left as it is (git pull --rebase there).")
+
+
+if __name__ == "__main__":
+    main()
