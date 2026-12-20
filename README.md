@@ -108,8 +108,8 @@ everyone else, with a tooltip saying why. Everyone the tailnet lets in can still
 
 One read-only card (Traffic & network tab), top to bottom:
 
-- **Network tree:** Internet (web visitors to the NPM sites) and the home relay, then this VPS,
-  then one card per device. A solid line is direct or idle, dashed goes through a relay, dotted is
+- **Network tree:** Internet, a card for each web visitor to the NPM sites (up to four: who,
+  what is playing, rate) and the home relay, then this VPS, then one card per device. A solid line is direct or idle, dashed goes through a relay, dotted is
   offline or no grant. A busy device's line lights up and dots move along it: blue toward this VPS,
   green toward the device (no lines on phone widths; no dots with reduced motion). CPU and disk show for a device only if a Beszel system has its name
   (ignoring case); otherwise it shows traffic. A **US map** toggle swaps the tree for the map.

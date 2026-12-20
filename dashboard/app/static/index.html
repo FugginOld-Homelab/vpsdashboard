@@ -181,8 +181,15 @@ td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; 
 #tnTree b { color: var(--ink); }
 #tnTree button.sel { border-color: var(--s1); box-shadow: 0 0 0 1px var(--s1); }
 #tnTree .tr-card.nogrant { border-style: dashed; }
-.tr-top { display: grid; grid-template-columns: repeat(2, minmax(0, 240px)); column-gap: 40px; justify-content: center; }
-.tr-join { width: 282px; height: 20px; margin: 0 auto; border: solid var(--axis); border-width: 0 2px 2px; }
+/* Top row: Internet, a card per web visitor, home relay, each dropping to one bus above the hub. */
+.tr-top { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 240px); column-gap: 20px; justify-content: center; }
+.tr-up { position: relative; display: flex; flex-direction: column; min-width: 0; padding-bottom: 24px; }
+.tr-up > :first-child { flex: 1; }
+.tr-up::after { content: ""; position: absolute; bottom: -1px; left: -10px; right: -10px; border-top: 2px solid var(--axis); }
+.tr-up:first-child::after { left: 50%; }
+.tr-up:last-child::after { right: 50%; }
+.tr-updrop { position: absolute; bottom: 0; left: calc(50% - 1px); height: 24px; border-left: 2px solid var(--axis); }
+.tr-visitor > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tr-stem { width: 2px; height: 24px; margin: 0 auto; background: var(--axis); }
 #tnTree .tr-hub { width: min(480px, 100%); margin: 0 auto; flex-direction: row; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 20px; padding: 12px 16px; background: var(--wash); }
 .tr-hub > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -224,8 +231,10 @@ td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; 
   .tr-cell:nth-of-type(odd):nth-last-of-type(n+3)::after { content: ""; position: absolute; top: 0; bottom: -30px; left: calc(100% + 19px); border-left: 2px solid var(--axis); }
 }
 @media (max-width: 640px) {
-  .tr-join, .tr-stem, .tr-drop, .tr-cell::before, .tr-legend { display: none; }
+  .tr-updrop, .tr-up::after, .tr-stem, .tr-drop, .tr-cell::before, .tr-legend { display: none; }
   .tr-top, .tr-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .tr-top { grid-auto-flow: row; grid-auto-columns: auto; }
+  .tr-up { padding-bottom: 0; }
   #tnTree .tr-hub { margin: 8px 0; }
   .tr-cell { padding-top: 0; }
   .tr-route { position: static; max-width: none; }
@@ -1093,6 +1102,8 @@ function tnAlong(pts, f) {
   const [a, b, len] = segs[k], u = left / len, dx = (b[0] - a[0]) / len, dy = (b[1] - a[1]) / len;
   return {x: a[0] + (b[0] - a[0]) * u, y: a[1] + (b[1] - a[1]) * u, nx: -dy, ny: dx};
 }
+// Web visitors that get their own card (the server sorts streams first), never likely bots.
+function tnVisitorCards(clients) { return (clients || []).filter(c => !c.dc).slice(0, 4); }
 // tn-model:end
 
 // ---------- Tailnet map (hub = this VPS, spokes = peers; rates from the backend's 5 s sampler) ----------
@@ -1238,9 +1249,19 @@ function renderTree() {
   const name = (state, text) => h('span', {class: 'status tr-name', 'data-s': state}, h('b', {text}));
   const net = LIVE.internet, clients = net?.ok ? net.clients : [], visitors = clients.length + (net?.more || 0);
   const streaming = clients.filter(c => c.sessions.some(s => s.state === 'playing')).length;
+  const up = card => h('div', {class: 'tr-up'}, card, h('span', {class: 'tr-updrop', 'aria-hidden': 'true'}));
+  const visitorCards = tnVisitorCards(clients).map(c => {
+    const s = c.sessions.find(x => x.state === 'playing') || c.sessions[0];
+    const card = btn('net:' + c.ip, 'tr-visitor', name(s?.state === 'playing' ? 'good' : 'off', c.name),
+      h('span', {text: s?.title || 'Browsing'}),
+      h('span', {}, s ? `${s.server} · ${s.state}` : c.home ? 'home' : 'web', ' · ', h('span', {class: 'tr-tx', text: '↑ ' + tnRateFmt(c.rateOut)})));
+    if (s?.title) card.title = s.title + ' · show details';
+    return up(card);
+  });
   const top = h('div', {class: 'tr-top'},
-    btn('internet', 'tr-inet', h('b', {text: 'Internet'}), h('span', {text: net?.ok ? `${visitors} visitor${visitors === 1 ? '' : 's'} to NPM sites · ${streaming} streaming` : net?.error || 'Waiting…'})),
-    h('div', {class: 'tr-node'}, h('b', {text: 'Home relay'}), h('span', {text: ts?.self?.relay ? 'DERP ' + ts.self.relay : '—'})));
+    up(btn('internet', 'tr-inet', h('b', {text: 'Internet'}), h('span', {text: net?.ok ? `${visitors} visitor${visitors === 1 ? '' : 's'} to NPM sites · ${streaming} streaming` : net?.error || 'Waiting…'}))),
+    visitorCards,
+    up(h('div', {class: 'tr-node'}, h('b', {text: 'Home relay'}), h('span', {text: ts?.self?.relay ? 'DERP ' + ts.self.relay : '—'}))));
   const last = latest(), info = host?.info || {}, hostUp = host?.status === 'up';   // a down agent's numbers are stale
   const pct = (direct, used, total, fallback) => num(direct) ?? (num(used) != null && num(total) ? used / total * 100 : num(fallback));
   const load = num((Array.isArray(info.la) ? info.la : Array.isArray(last.la) ? last.la : [])[0]);
@@ -1263,7 +1284,7 @@ function renderTree() {
   const legend = h('p', {class: 'tr-legend'}, [['solid', 'Direct'], ['dashed', 'Through a relay'], ['dotted', 'Offline or no grant']]
     .map(([style, text]) => h('span', {}, h('i', {style: `border-top-style:${style}`, 'aria-hidden': 'true'}), text)));
   box.replaceChildren(...[!ok && h('div', {class: 'empty', text: ts ? ts.error : 'Waiting for Tailscale…'}),
-    top, h('div', {class: 'tr-join', 'aria-hidden': 'true'}), h('div', {class: 'tr-stem', 'aria-hidden': 'true'}), hub,
+    top, h('div', {class: 'tr-stem', 'aria-hidden': 'true'}), hub,
     cells.length && h('div', {class: 'tr-stem', 'aria-hidden': 'true'}), cells.length && h('div', {class: 'tr-grid'}, cells, legend)].filter(Boolean));
 }
 
@@ -1326,21 +1347,31 @@ function tnTreeDots(before) {
   const layer = el('svg', {class: 'tr-dots', 'aria-hidden': 'true'}, box), cells = box.querySelectorAll('.tr-cell');
   const was = new Map(before.filter(d => d.lead).map(d => [d.ip + d.d, d.t]));   // each stream's first dot sets its phase
   const glow = el('g', {class: 'tr-glow'}, layer), lit = [];   // added before any dot, so dots paint over it
-  tnDevices().forEach((d, i) => {   // same order as the cells
-    if (!d.peer?.online || !cells[i]?.querySelector('.tr-drop').offsetParent) return;   // no connectors on a phone, so no dots
-    const c = cells[i].getBoundingClientRect(), y = c.top - o.top;
-    const path = [[mid(h0), h0.bottom - o.top], [mid(h0), y], [mid(c), y], [mid(c), cells[i].querySelector('button').getBoundingClientRect().top - o.top]];
-    const len = (y - path[0][1]) + Math.abs(path[2][0] - path[1][0]) + (path[3][1] - y), r = tnLatest(d.ip);
-    tnPos[d.ip] = {path};
+  // one connector, its path starting at the hub
+  const link = (key, path, r) => {
+    const len = path.slice(1).reduce((a, q, i) => a + Math.hypot(q[0] - path[i][0], q[1] - path[i][1]), 0);
+    tnPos[key] = {path};
     if (r.i + r.o > 0) lit.push({path, total: r.i + r.o, stroke: r.i >= r.o ? 'var(--s1)' : 'var(--s3)'});
     if (tnReduce.matches) return;   // the light is still shown; only the movement is left out
     [['i', 'var(--s1)', 1], ['o', 'var(--s3)', -1]].forEach(([dir, fill, side]) => {
       if (!(r[dir] > 0)) return;
       const k = Math.max(1, Math.min(6, Math.round(Math.log10(r[dir] + 1))));
-      const phase = was.get(d.ip + dir) ?? 0;   // evenly spaced even when the rate changes how many there are
-      for (let j = 0; j < k; j++) tnDots.push({ip: d.ip, d: dir, side, lead: !j, t: (phase + j / k) % 1, v: (30 + 18 * Math.log10(r[dir] + 10)) / len,
+      const phase = was.get(key + dir) ?? 0;   // evenly spaced even when the rate changes how many there are
+      for (let j = 0; j < k; j++) tnDots.push({ip: key, d: dir, side, lead: !j, t: (phase + j / k) % 1, v: (30 + 18 * Math.log10(r[dir] + 10)) / len,
         el: el('circle', {r: 2.6, fill}, layer)});
     });
+  };
+  tnDevices().forEach((d, i) => {   // same order as the cells
+    if (!d.peer?.online || !cells[i]?.querySelector('.tr-drop').offsetParent) return;   // no connectors on a phone, so no dots
+    const c = cells[i].getBoundingClientRect(), y = c.top - o.top;
+    link(d.ip, [[mid(h0), h0.bottom - o.top], [mid(h0), y], [mid(c), y], [mid(c), cells[i].querySelector('button').getBoundingClientRect().top - o.top]], tnLatest(d.ip));
+  });
+  const cards = box.querySelectorAll('.tr-visitor');
+  tnVisitorCards(LIVE.internet?.ok ? LIVE.internet.clients : []).forEach((c, i) => {   // same order as the cards; the VPS sends to them
+    const cell = cards[i]?.parentElement;
+    if (!(c.rateOut > 0) || !cell?.querySelector('.tr-updrop').offsetParent) return;
+    const r = cards[i].getBoundingClientRect(), y = cell.getBoundingClientRect().bottom - o.top;
+    link('net:' + c.ip, [[mid(h0), h0.top - o.top], [mid(h0), y], [mid(r), y], [mid(r), r.bottom - o.top]], {i: 0, o: c.rateOut});
   });
   // busiest last, so it wins the shared trunk and bus
   lit.sort((a, b) => a.total - b.total).forEach(l => el('polyline', {points: l.path.join(' '), stroke: l.stroke, 'stroke-width': Math.min(12, 4 + tnWidth(l.total))}, glow));

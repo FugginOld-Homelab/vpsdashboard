@@ -5,8 +5,8 @@ import {readFileSync} from 'node:fs';
 const html = readFileSync(new URL('../dashboard/app/static/index.html', import.meta.url), 'utf8');
 const m = /\/\/ tn-model:start\r?\n([\s\S]*?)\/\/ tn-model:end/.exec(html);
 assert.ok(m, 'tn-model block not found in index.html');
-const {tnModel, tnTroubleFirst, tnBeszel, tnSelValid, tnAlong} =
-  new Function(m[1] + '\nreturn {tnModel, tnTroubleFirst, tnBeszel, tnSelValid, tnAlong};')();
+const {tnModel, tnTroubleFirst, tnBeszel, tnSelValid, tnAlong, tnVisitorCards} =
+  new Function(m[1] + '\nreturn {tnModel, tnTroubleFirst, tnBeszel, tnSelValid, tnAlong, tnVisitorCards};')();
 
 const NOW = Date.parse('2026-12-20T12:00:00Z');
 const inDays = d => new Date(NOW + d * 86400e3).toISOString();
@@ -106,4 +106,10 @@ test('a point along a bent connector, with the sideways direction for its lane',
   assert.deepEqual([q.nx + 0, q.ny], [0, 1]);   // + 0 turns -0 into 0
   const straight = tnAlong([[5, 0], [5, 0], [5, 8]], 0.5);   // the device sits right under the trunk
   assert.deepEqual([straight.x, straight.y], [5, 4]);
+});
+
+test('web visitors get a card each, up to four, never likely bots', () => {
+  const c = (name, dc) => ({name, dc});
+  assert.deepEqual(col(tnVisitorCards([c('a'), c('bot', 'Hetzner'), c('b'), c('c'), c('d'), c('e')]), 'name'), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(tnVisitorCards(undefined), []);
 });

@@ -138,3 +138,13 @@ faster, with the busiest device on top of the shared stretch. It stays with redu
 
 Approaches: whole path (picked; reads as traffic between two machines, dots overlap on the shared
 trunk) or only the drop above each card (unambiguous, but little to see).
+
+## Added after first use: visitor cards
+
+A stream through NPM only raised the count on the Internet card, which reads as not connected.
+Each web visitor now has a card in the top row, between Internet and Home relay: device name,
+what is playing, server and state, and rate. It has its own line to this VPS, lit with green dots
+while the rate is above zero. Up to four cards, streams first, never likely bots; all visitors
+stay listed in the Internet panel. On phone widths the cards stack and the lines go.
+
+Approaches: a card per visitor (picked) or names inside the Internet card (no connections).
