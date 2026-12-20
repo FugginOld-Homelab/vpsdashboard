@@ -16,12 +16,12 @@ installed as an app (PWA, needs HTTPS).
 | Monitors | [Uptime Kuma](https://uptime.kuma.pet) `/metrics` | API key |
 | Requests by host, internet clients, scanners | Nginx Proxy Manager access logs (mounted read-only) | NPM data dir |
 | Bans, alerts | CrowdSec LAPI | `cscli bouncers add vps-dashboard` |
-| Tailnet map (links styled by path: direct, peer relay or DERP), peers, per-service traffic, latency, node key expiry | Tailscale LocalAPI socket (read-only GET) + `tsacct` nft counters | Tailscale |
-| Tailnet devices & policy: every device as the admin console sees it (owner, client version and updates, last seen, key expiry, approval, routes) and the policy file with a diff per change | Tailscale API (read-only OAuth client), in the collector every 10 min → `status.json` + `tspolicy.json` | `/etc/vpsdash-tsapi/env`, see below |
+| Tailnet card: network tree (lines styled by path: direct, through a relay, offline or no grant), machines table and a panel per device with per-service traffic, latency and node key expiry. CPU and disk on the tree need a Beszel system with the device's name | Tailscale LocalAPI socket (read-only GET) + `tsacct` nft counters; CPU and disk from Beszel | Tailscale |
+| Tailnet card, admin API part: every device as the admin console sees it (owner, client version and updates, last seen, key expiry, approval, routes) and the policy file with a diff per change | Tailscale API (read-only OAuth client), in the collector every 10 min → `status.json` + `tspolicy.json` | `/etc/vpsdash-tsapi/env`, see below |
 | Now playing | Plex `/status/sessions`, Jellyfin `/Sessions` | token / API key |
 | Maintenance, reboot-required, apt, unattended-upgrades, SSH logins, public exposure check, Dockwatch, post-quantum check | `vpsdash-hoststatus` (root, every minute) → `/var/lib/vpsdash-hoststatus/status.json` | installed by `install.sh` |
 | Where traffic comes from (world map) | same collector, every 10 min → `geo.json` | `python3-maxminddb` + CrowdSec's GeoLite2 DBs |
-| Tailnet map **US map** view (devices and web visitors placed by GeoIP of their public address; home at `HOME_LATLON`, else GeoIP of `HOME_IP`) | same collector: `tailnet.geo` every minute, visitor locations in `geo.json` | as above. State outlines: US Census Bureau (public domain) via [us-atlas](https://github.com/topojson/us-atlas) 3.0.1, simplified, in `static/us-states.json` |
+| Tailnet card **US map** view (devices and web visitors placed by GeoIP of their public address; home at `HOME_LATLON`, else GeoIP of `HOME_IP`) | same collector: `tailnet.geo` every minute, visitor locations in `geo.json` | as above. State outlines: US Census Bureau (public domain) via [us-atlas](https://github.com/topojson/us-atlas) 3.0.1, simplified, in `static/us-states.json` |
 | Tailnet grant audit | `vpsdash-netaudit` (root, nmap over `tailscale0`, every 6 h) | `--netaudit` |
 | Backups | `/var/lib/vpsdash-backup/status.json` | `--backup` (restic), or any job that writes that file |
 | Update button (Maintenance card) | `vpsdash-upgrade` (root, on request) | `--update-button` |
@@ -104,13 +104,25 @@ client sends and sets it from its own WhoIs, and only for devices owned by a use
 `GET /api/me` says who you are and whether you're an admin; the page greys the buttons out for
 everyone else, with a tooltip saying why. Everyone the tailnet lets in can still read every card.
 
-### Tailnet devices & policy (optional)
+### Tailnet card (Tailscale API optional)
 
-A read-only card (Traffic & network tab) from the Tailscale API: every device on the tailnet,
-including offline ones and ones this server has no grant to, with owner or tags, OS, client version
-and whether an update is available, last seen, key expiry, approval state, exit node and routes
-(including routes waiting for approval), plus the policy file and a diff for every change it notices
-(the last 20 versions are kept).
+One read-only card (Traffic & network tab), top to bottom:
+
+- **Network tree:** Internet (web visitors to the NPM sites) and the home relay, then this VPS,
+  then one card per device. A solid line is direct or idle, dashed goes through a relay, dotted is
+  offline or no grant. CPU and disk show for a device only if a Beszel system has its name
+  (ignoring case); otherwise it shows traffic. A **US map** toggle swaps the tree for the map.
+- **Machines table:** route, ping time, last 10 min of traffic, total since tailscaled started,
+  node key, client version and owner. Devices in trouble come first (waiting for approval,
+  unexpected port, key expired or under 14 days, offline; a sleeping phone or tablet is not trouble).
+- **Panel:** click a tree card, table row or map marker for one device's details.
+- **Policy file strip:** line count, last change, hash, the file and a diff for every change it
+  notices (the last 20 versions are kept).
+
+The Tailscale API adds every device on the tailnet, including ones this server has no grant to,
+with owner or tags, client version and whether an update is available, approval state, exit node
+and routes (including routes waiting for approval), plus the policy file. Without it the card shows
+the peers the server sees itself, and the policy strip shows these setup steps:
 
 1. Admin console → Settings → OAuth clients → **Generate**, with only **Devices: Core → Read** and
    **Policy File → Read**.
@@ -266,7 +278,7 @@ host/
                       -restore-test, -dashboard-synced, -dashboard-update, -dashupdate
   systemd/            their units/timers/paths, tsacct.service, hostfw.service
   etc/                nftables-tsacct.nft (counters only), nftables-hostfw.nft, config examples
-                      (tsapi.env.example: Tailscale API for the devices & policy card)
+                      (tsapi.env.example: Tailscale API for the Tailnet card)
 extras/ntfy/          private ntfy server for push alerts
 install.sh
 ```
