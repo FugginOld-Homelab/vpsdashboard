@@ -1014,6 +1014,48 @@ function renderPeers() {
   });
 }
 
+// ---------- Tailnet device model (self-contained: tests/tailnet.test.mjs runs the block between the markers) ----------
+// tn-model:start
+// One entry per device from Tailscale's peers and the admin API, in map tree order. peers is null when Tailscale is unavailable.
+function tnModel({peers, admin, latency, audit, selfIp, now}) {
+  const others = (admin || []).filter(a => !selfIp || a.ip !== selfIp);
+  const byIp = new Map(others.filter(a => a.ip).map(a => [a.ip, a]));
+  const pairs = (peers || []).map(p => { const a = byIp.get(p.ip) || null; byIp.delete(p.ip); return [p, a]; });
+  const matched = new Set(pairs.map(x => x[1]));
+  others.filter(a => !matched.has(a)).forEach(a => pairs.push([null, a]));
+  return pairs.map(([p, a]) => {
+    const ip = p?.ip || a?.ip || null, os = p?.os || a?.os || null;
+    const route = !peers ? 'unknown' : !p ? 'nogrant' : !p.online ? 'offline' : p.path || 'idle';
+    const expires = a ? a.expires : p.keyExpiry;
+    const days = expires ? (Date.parse(expires) - now) / 86400e3 : null;
+    const ports = (audit || []).find(x => x.ip === ip)?.unexpected?.map(u => u.port || u) || [];
+    const bad = (rank, text) => ({rank, level: 'bad', text});
+    const left = Math.floor(days);
+    const trouble = a && !a.authorized ? bad(0, 'Needs approval')
+      : ports.length ? bad(1, `Unexpected port${ports.length > 1 ? 's' : ''} ${ports.join(', ')}`)
+      : (!a && p.expired) || (days != null && days <= 0) ? bad(2, 'Key expired')
+      : days != null && days < 14 ? {rank: 3, level: 'warn', text: `Key expires in ${left} day${left === 1 ? '' : 's'}`}
+      : p && !p.online && !['ios', 'android'].includes((os || '').toLowerCase()) ? bad(4, 'Offline') : null;
+    return {key: ip || 'id:' + (a ? a.id : p.name), ip, name: p?.name || a.name, os, peer: p, admin: a, route,
+      ms: latency?.[ip]?.ms ?? null, trouble};
+  }).sort((x, y) => {
+    const group = d => d.route === 'offline' ? 3 : d.route === 'nogrant' ? 2 : d.ms == null ? 1 : 0;
+    return group(x) - group(y) || (group(x) ? 0 : x.ms - y.ms) || String(x.name).localeCompare(String(y.name));
+  });
+}
+// Stable sort, so devices with the same trouble rank stay in tree order.
+function tnTroubleFirst(devices) { return [...devices].sort((x, y) => (x.trouble?.rank ?? 9) - (y.trouble?.rank ?? 9)); }
+function tnBeszel(systems, device) {
+  const names = [device.name, device.peer?.host, device.admin?.host].filter(Boolean).map(n => n.toLowerCase());
+  const s = (systems || []).find(x => x.status === 'up' && names.includes((x.name || '').toLowerCase()));
+  const last = s?.history?.[s.history.length - 1];
+  return last ? {cpu: last.cpu ?? null, disk: last.dp ?? (last.d ? last.du / last.d * 100 : null)} : null;
+}
+function tnSelValid(sel, devices, clients) {
+  return sel === 'self' || sel === 'internet' || devices.some(d => d.key === sel) || (clients || []).some(c => 'net:' + c.ip === sel) ? sel : null;
+}
+// tn-model:end
+
 // ---------- Tailnet map (hub = this VPS, spokes = peers; rates from the backend's 5 s sampler) ----------
 // Link style by Tailscale path type: solid = direct, long dashes = peer relay, dots = DERP relay (w = line width)
 const tnPathDash = (p, w) => p.path === 'derp' ? `0.1 ${(w + 5).toFixed(1)}` : p.path === 'peer-relay' ? `${(w * 2 + 6).toFixed(1)} ${(w + 5).toFixed(1)}` : 'none';
