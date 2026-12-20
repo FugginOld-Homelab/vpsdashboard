@@ -176,9 +176,13 @@ td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; 
 .tn-svc .bar { grid-column: 1 / -1; height: 3px; border-radius: 2px; background: var(--grid); margin: -1px 0 3px; overflow: hidden; }
 .tn-svc .bar i { display: block; height: 100%; background: var(--s1); }
 .tn-svc .muted { color: var(--ink-2); }
-#peers tbody tr { cursor: pointer; }
-#peers tbody tr:hover, #peers tbody tr.sel { background: var(--wash); }
-#peers tbody tr.sel { box-shadow: inset 3px 0 0 var(--s1); }
+#tnTable, #tnPolicy { margin-top: 12px; }
+#tnTable tbody tr[data-k] { cursor: pointer; }
+#tnTable tbody tr[data-k]:hover, #tnTable tbody tr.sel { background: var(--wash); }
+#tnTable tbody tr.sel { box-shadow: inset 3px 0 0 var(--s1); }
+#tnTable td[data-num] { white-space: nowrap; }
+#tnTable .tn-spark { display: block; width: 96px; height: 24px; }
+@media (max-width: 640px) { #tnTable :is(th, td):nth-child(n+4) { display: none; } }
 @media (max-width: 900px) { .tn { grid-template-columns: minmax(0, 1fr); } }
 .geo-fig { position: relative; border-radius: 10px; background: var(--wash); overflow: hidden; }
 .geo-fig svg { display: block; width: 100%; height: auto; overflow: hidden; }
@@ -275,7 +279,6 @@ td .sub2 { color: var(--ink-2); font-size: 11px; margin-top: 2px; }
   td { overflow-wrap: anywhere; }
   td[data-num], th[data-num] { white-space: nowrap; overflow-wrap: normal; }
   #svc th:nth-child(3), #svc td:nth-child(3), #svc th:nth-child(6), #svc td:nth-child(6),
-  #peers th:nth-child(2), #peers td:nth-child(2), #peers th:nth-child(3), #peers td:nth-child(3),
   #errTable th:nth-child(5), #errTable td:nth-child(5),
   #pqcheck th:nth-child(3), #pqcheck td:nth-child(3) { display: none; }
   .row { font-size: 12.5px; }
@@ -544,21 +547,13 @@ button.small { font-size: 12px; padding: 2px 8px; font-weight: 500; flex: none; 
       </div>
       <div class="tn-col"><div class="tn-fig" id="tnFig"><svg id="tnSvg" role="img" aria-label="Tailnet map with this server in the centre"></svg></div>
       <div class="tn-extra" id="tnExtra"></div></div>
-    </div>
-
-    <div data-card="peers" class="card c8 live">
-      <h2>Tailscale peers <span class="src">Tailscale · live</span></h2>
-      <p class="sub" id="peersSub">Devices on your tailnet. Traffic is counted since tailscaled last started on this VPS.</p>
-      <div class="scroll"><table id="peers">
-        <thead><tr><th>Device</th><th>Tailscale IP</th><th>OS</th><th>Connection</th><th data-num>Received</th><th data-num>Sent</th></tr></thead>
+      <div class="scroll"><table id="tnTable">
+        <thead><tr><th>Machine</th><th>Route</th><th data-num>RTT</th><th>Last 10 min</th><th data-num title="Traffic with this VPS only, counted since tailscaled last started on it">Since start</th><th>Node key</th><th>Client</th><th>Owner</th></tr></thead>
         <tbody></tbody>
       </table></div>
+      <div id="tnPolicy"><div class="empty">Waiting for host status…</div></div>
     </div>
-    <div data-card="tsadmin" class="card c12 live">
-      <h2>Tailnet devices &amp; policy <span class="src">Tailscale API · 10 min</span></h2>
-      <p class="sub" id="taSub">Every device on the tailnet as the admin console sees it, including offline ones and those this VPS has no grant to, and the policy file with its change history. Read-only.</p>
-      <div id="tsadmin"><div class="empty">Waiting for host status…</div></div>
-    </div>
+
     <div data-card="timeline" class="card c12 live">
       <h2>Activity <span class="src">host · 2 min</span></h2>
       <p class="sub" id="tlSub">What changed and when over the last 7 days: updates, container updates and crashes, reboots, SSH logins, CrowdSec bans (in 6-hour blocks), backups and push alerts.</p>
@@ -583,7 +578,7 @@ button.small { font-size: 12px; padding: 2px 8px; font-weight: 500; flex: none; 
 <div id="tip" role="tooltip"></div>
 <dialog id="tnDrawer" aria-label="Tailnet details">
   <form method="dialog"><button>Close</button></form>
-  <aside class="tn-panel" id="tnPanel" aria-live="polite"></aside>
+  <aside class="tn-panel" id="tnPanel"></aside>
 </dialog>
 
 <script>
@@ -997,39 +992,6 @@ function tnKeepFocus(container, render) {
   render();
   if (k) container.querySelector(`[data-k="${CSS.escape(k)}"]`)?.focus({preventScroll: true});
 }
-function renderPeers() { tnKeepFocus($('#peers tbody'), tnFillPeers); }
-function tnFillPeers() {
-  const ts = LIVE?.tailscale, tb = $('#peers tbody'); tb.replaceChildren();
-  const msgRow = t => { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 6;
-    td.className = 'muted'; td.textContent = t; tr.appendChild(td); tb.appendChild(tr); };
-  if (!ts?.ok) { msgRow(ts ? ts.error : 'Waiting for Tailscale…'); return; }
-  const on = ts.peers.filter(p => p.online).length;
-  setText('#peersSub', `${ts.tailnet || 'tailnet'} · ${on} of ${ts.peers.length} peers online` + (ts.magicDNS ? ' · MagicDNS on' : '') +
-    (ts.state && ts.state !== 'Running' ? ` · this VPS: ${ts.state}` : '') +
-    (() => { const k = ts.peers.filter(p => p.keyExpiry || p.expired); if (!k.length) return ' · key expiry off on every device';
-      const n = k.sort((a, b) => Date.parse(a.keyExpiry || 0) - Date.parse(b.keyExpiry || 0))[0];
-      return ` · key expiry on for ${k.length} of ${ts.peers.length}, next: ${n.name} ${keyText(n)}`; })() + '. Traffic is counted since tailscaled last started on this VPS.');
-  if (!ts.peers.length) { msgRow('No other devices on the tailnet'); return; }
-  ts.peers.forEach(p => {
-    const tr = document.createElement('tr');
-    const td = (text, cls, isNum) => { const c = document.createElement('td'); if (cls) c.className = cls; if (isNum) c.dataset.num = '';
-      if (typeof text === 'string') c.textContent = text; else c.append(...text); tr.appendChild(c); return c; };
-    const st = document.createElement('span'); st.className = 'status ' + (p.online ? 'good' : 'off'); st.textContent = p.name;
-    const parts = [st]; if (p.host && p.host.toLowerCase() !== p.name.toLowerCase()) { const h = document.createElement('div'); h.className = 'muted'; h.style.fontSize = '12px'; h.textContent = p.host; parts.push(h); }
-    td(parts);
-    td(p.ip, 'mono'); td(p.os || '—');
-    const conn = !p.online ? (p.lastSeen ? 'offline · seen ' + new Date(p.lastSeen).toLocaleString('en-US', {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : 'offline')
-      : p.conn === 'idle' ? 'online · idle' : tnPathText(p) || p.conn;
-    const kd = keyDays(p), kt = (p.expired || (kd != null && kd < 30)) && keyText(p);
-    td(conn + (p.exitNode ? ' · exit node' : '') + (kt ? ' · key ' + kt : ''), kt && (p.expired || kd < 14) ? 'warn-text' : null);
-    td(bytes(p.rx), null, true); td(bytes(p.tx), null, true);
-    tr.dataset.ip = p.ip; if (p.ip === tnSel) tr.classList.add('sel');
-    tr.title = 'Show details'; tr.tabIndex = 0; tr.dataset.k = 'peer:' + p.ip; tr.onclick = () => tnSelect(p.ip);
-    tr.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tnSelect(p.ip); } };
-    tb.appendChild(tr);
-  });
-}
-
 // ---------- Tailnet device model (self-contained: tests/tailnet.test.mjs runs the block between the markers) ----------
 // tn-model:start
 // One entry per device from Tailscale's peers and the admin API, in map tree order. peers is null when Tailscale is unavailable.
@@ -1124,7 +1086,7 @@ let tnOpener = null;   // data-k of what opened it, to refocus on close
 function tnSelect(key) {
   const dlg = $('#tnDrawer');
   if (!dlg.open) { tnOpener = document.activeElement?.dataset?.k; dlg.showModal(); }
-  tnSel = key; tip.style.display = 'none'; renderTailnet(); renderPeers(); dlg.scrollTop = 0;
+  tnSel = key; tip.style.display = 'none'; renderTailnet(); dlg.scrollTop = 0;
 }
 function tnDevices() {
   const ts = LIVE?.tailscale, hs = HS();
@@ -1197,7 +1159,54 @@ function tnOrder(peers) {
   return {order: [...multi.flatMap(([, g]) => g), ...rest], groups: multi};
 }
 
-function renderTailnet() { renderDrawer(); tnKeepFocus(CARDS.tailnet, tnDrawMap); }
+function tnSummary(ts, devices) {
+  const a = HS()?.tsAdmin || {}, admin = a.devices || [];   // includes this VPS, which has no table row
+  const count = (n, one, many) => n ? `${n} ${n === 1 ? one : many}` : null;
+  const attention = devices.filter(d => d.trouble).length;
+  const keys = keyList().filter(k => k.keyExpiry || k.expired).sort((x, y) => Date.parse(x.keyExpiry || 0) - Date.parse(y.keyExpiry || 0));
+  setText('#tnSub', [ts?.ok && (ts.tailnet || 'tailnet'),
+    count(devices.length, 'device', 'devices'),
+    devices.length && `${devices.filter(d => d.peer ? d.peer.online : d.admin.connected).length} connected`,
+    count(attention, 'needs attention', 'need attention'),
+    count(admin.filter(x => x.updateAvailable).length, 'client update', 'client updates'),
+    count(admin.filter(x => !x.authorized).length, 'waiting for approval', 'waiting for approval'),
+    devices.length && (keys.length ? `key expiry on for ${keys.length}, next: ${keys[0].name} ${keyText(keys[0])}` : 'key expiry off on every device'),
+    ts?.ok && ts.magicDNS && 'MagicDNS on',
+    ts?.ok && ts.state && ts.state !== 'Running' && `this VPS: ${ts.state}`,
+    a.ok && `admin checked ${ago(a.checkedAt)}`].filter(Boolean).join(' · '));
+}
+// Header summary and machines table: drawn in both views, also while the map cannot be (tab hidden, Tailscale down).
+function tnDrawTable() {
+  if (!LIVE) return;
+  const ts = LIVE.tailscale, devices = tnTroubleFirst(tnDevices()), tb = $('#tnTable tbody');
+  tnSummary(ts, devices);
+  tb.replaceChildren();
+  if (!devices.length) { tb.append(h('tr', null, h('td', {colspan: 8, class: 'muted', text: !ts ? 'Waiting for Tailscale…' : ts.ok ? 'No other devices on the tailnet' : ts.error}))); return; }
+  const sub = (text, color) => h('div', {class: 'sub2', style: color ? `color:var(${color})` : '', text});
+  devices.forEach(d => {
+    const p = d.peer, a = d.admin, level = d.trouble?.level;
+    const dot = level || ((p ? p.online : a.connected) ? 'good' : 'off muted');
+    const key = {keyExpiry: a ? a.expires : p.keyExpiry, expired: !a && p.expired}, days = keyDays(key);
+    const route = d.route === 'nogrant' ? 'no grant' : d.route === 'unknown' ? '—' : (p.online && tnPathText(p)) || d.route;
+    const series = (p && LIVE.tailnet?.rates?.[d.ip]) || [];
+    const tr = h('tr', {title: 'Show details', tabindex: 0, 'data-k': 'peer:' + d.key, class: tnSel === d.key ? 'sel' : ''},
+      h('td', null, h('span', {class: 'status ' + dot, text: d.name}),
+        sub([d.os || '—', (p?.exitNode || a?.exitNode) && 'exit node'].filter(Boolean).join(' · ')),
+        d.trouble ? sub(d.trouble.text, level === 'bad' ? '--critical' : '--warning') : ''),
+      h('td', {text: route}),
+      h('td', {'data-num': '', text: d.ms == null || route === 'offline' ? '—' : `${nf(d.ms, 0)} ms`}),
+      h('td', null, series.length < 2 ? '—' : tnSpark(series, [[v => v[1] + v[2], 'var(--ink-2)']])),
+      h('td', {'data-num': '', text: p ? `↓ ${bytes(p.rx)} ↑ ${bytes(p.tx)}` : '—'}),
+      h('td', {class: key.expired || (days != null && days < 14) ? 'warn-text' : '', text: keyText(key) || 'expiry disabled'}),
+      h('td', null, a?.version || '—', a?.updateAvailable ? sub('update available', '--warning') : ''),
+      h('td', {text: a?.user || a?.tags?.join(' ') || '—'}));
+    tr.onclick = () => tnSelect(d.key);
+    tr.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tnSelect(d.key); } };
+    tb.append(tr);
+  });
+}
+
+function renderTailnet() { renderDrawer(); tnKeepFocus(CARDS.tailnet, () => { tnDrawTable(); tnDrawMap(); }); }
 function tnDrawMap() {
   if (!CARDS.tailnet) return;
   const svg = $('#tnSvg'), fig = $('#tnFig'), ts = LIVE?.tailscale;
@@ -1237,7 +1246,7 @@ function tnDrawMap() {
     const t = el('text', {x: W - 10, y: 18, 'text-anchor': 'end'}, svg); t.textContent = `${g.length} devices share public IP ${addr}`;
   });
 
-  const totals = peers.reduce((t, p) => t + p.rx + p.tx, 0) || 1, maxTot = Math.max(1, ...peers.map(p => Math.max(p.rx, p.tx)));
+  const maxTot = Math.max(1, ...peers.map(p => Math.max(p.rx, p.tx)));
   const hub = tnPos.self, linkG = el('g', {}, svg), dotG = el('g', {}, svg);
   nets.forEach(c => {
     const b = tnPos[c.id], dx = b.x - hub.x, dy = b.y - hub.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
@@ -1298,20 +1307,17 @@ function tnDrawMap() {
     node(p.ip, b.x, b.y, nw, nh, clip(p.name, narrow ? 13 : 17), !p.online ? 'offline' : tnPathText(p) || p.conn,
       'peer', p.online ? (p.conn === 'idle' ? 'var(--axis)' : 'var(--good)') : 'var(--axis)'); });
 
-  const on = peers.filter(p => p.online).length, busiest = peers.slice().sort((a, b) => (b.rx + b.tx) - (a.rx + a.tx))[0];
-  const share = busiest ? (busiest.rx + busiest.tx) / totals * 100 : 0;
-  setText('#tnSub', `${on} of ${peers.length} devices online.` + (busiest && share > 50 ? ` ${busiest.name} carries ${nf(share, 0)}% of the traffic since tailscaled started.` : '') +
-    (nets.length ? ` ${nets.length} public client${nets.length > 1 ? 's' : ''} via NPM.` : '') + ' Only traffic to and from this VPS is visible here.');
   tnPlace(0); tnAnimate();
 }
 
-function tnSpark(series) {
+// lines: [value of a [t, received, sent] sample, colour]
+function tnSpark(series, lines = [[v => v[1], 'var(--s1)'], [v => v[2], 'var(--s3)']]) {
   const w = 300, ht = 56, s = el('svg', {class: 'tn-spark', viewBox: `0 0 ${w} ${ht}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': 'Last 10 minutes'});
   if (series.length < 2) return s;
-  const t0 = series[0][0], t1 = series[series.length - 1][0] || t0 + 1, max = Math.max(1, ...series.map(v => Math.max(v[1], v[2])));
+  const t0 = series[0][0], t1 = series[series.length - 1][0] || t0 + 1, max = Math.max(1, ...series.flatMap(v => lines.map(([f]) => f(v))));
   el('line', {x1: 0, y1: ht - 1, x2: w, y2: ht - 1, stroke: 'var(--grid)'}, s);
-  [[1, 'var(--s1)'], [2, 'var(--s3)']].forEach(([k, c]) => el('polyline', {fill: 'none', stroke: c, 'stroke-width': 1.6, 'vector-effect': 'non-scaling-stroke',
-    points: series.map(v => `${((v[0] - t0) / Math.max(1, t1 - t0) * w).toFixed(1)},${(ht - 3 - v[k] / max * (ht - 8)).toFixed(1)}`).join(' ')}, s));
+  lines.forEach(([f, c]) => el('polyline', {fill: 'none', stroke: c, 'stroke-width': 1.6, 'vector-effect': 'non-scaling-stroke',
+    points: series.map(v => `${((v[0] - t0) / Math.max(1, t1 - t0) * w).toFixed(1)},${(ht - 3 - f(v) / max * (ht - 8)).toFixed(1)}`).join(' ')}, s));
   return s;
 }
 
@@ -1361,7 +1367,9 @@ function tnRenderPanel(panel, ts, totals, p) {   // p: the peer to show, or unde
     const svc = LIVE?.host?.tailnet?.services || {}, nm = Object.fromEntries(ts.peers.map(q => [q.ip, q.name]));
     const all = Object.entries(svc).flatMap(([ip, rows]) => rows.map(r => ({...r, peer: nm[ip] || ip}))).sort((a, b) => (b.rx + b.tx) - (a.rx + a.tx));
     const oth = Object.values(LIVE?.host?.tailnet?.other || {}).reduce((a, o) => ({rxRate: a.rxRate + o.rxRate, txRate: a.txRate + o.txRate}), {rxRate: 0, txRate: 0});
-    panel.replaceChildren(head, h('div', {class: 'muted', style: 'font-size:12px', text: 'All peers combined. Select a device for its own numbers.'}), rateBox, tnSpark(series), dl, ...tnServices(all, oth, true));
+    const me = HS()?.tsAdmin?.devices?.find(x => x.ip === ts.self?.ip);   // this VPS has no table row, so its admin record shows here
+    if (me) row('Node key', keyText({keyExpiry: me.expires}) || 'expiry disabled');
+    panel.replaceChildren(head, h('div', {class: 'muted', style: 'font-size:12px', text: 'All peers combined. Select a device for its own numbers.'}), rateBox, tnSpark(series), dl, ...tnServices(all, oth, true), ...tnAdmin(me));
     return;
   }
   row('Tailscale IP', h('span', {class: 'mono', text: p.ip}));
@@ -1542,13 +1550,11 @@ function renderTnUs(svg, W, H, ts) {
     if (why) extra.append(h('span', {text: why})); };
   list('Outside the US', outside);
   list('Location unknown', unknown, unknown.some(i => i.net) ? 'web visitors are placed within 10 min' : '');
-  const on = ts.peers.filter(p => p.online).length, places = groups.size + outside.length;
-  setText('#tnSub', `${on} of ${ts.peers.length} devices online, at ${places} place${places === 1 ? '' : 's'}` +
-    (nets.length ? `, plus ${nets.length} public client${nets.length > 1 ? 's' : ''} via NPM` : '') + '. Places come from GeoIP of each public address, so they are approximate; home is a fixed marker.');
+  extra.append(h('span', {text: 'Places come from GeoIP of each public address, so they are approximate; home is a fixed marker.'}));
   tnPlace(0); tnAnimate();
 }
 $('#tnDrawer').addEventListener('close', () => {
-  tnSel = null; renderTailnet(); renderPeers();
+  tnSel = null; renderTailnet();
   if (tnOpener) document.querySelector(`[data-k="${CSS.escape(tnOpener)}"]`)?.focus({preventScroll: true});
 });
 // the dialog is docked right, so a click on it left of its box is a backdrop click
@@ -1563,7 +1569,7 @@ setInterval(async () => {
   if (!live || document.hidden || !CARDS.tailnet?.offsetParent || !LIVE) return;
   try { const r = await fetch('api/tailnet', {cache: 'no-store'}); if (!r.ok) return; const d = await r.json();
     LIVE.tailnet = {ok: d.ok, at: d.at, interval: d.interval, rates: d.rates}; if (d.tailscale) LIVE.tailscale = d.tailscale; if (d.internet) LIVE.internet = d.internet;
-    renderTailnet(); renderPeers(); } catch (_) {}
+    renderTailnet(); } catch (_) {}
 }, 5000);
 
 // ---------- Geo map of traffic sources (Security tab) ----------
@@ -2083,7 +2089,7 @@ function renderNetaudit() {
   box.append(h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'Expected ports: /etc/vpsdash-netaudit/expected.json. Run now: systemctl start vpsdash-netaudit'}));
 }
 
-// Tailnet devices & policy (Tailscale admin API via vpsdash-hoststatus; read-only)
+// Tailnet policy file (Tailscale admin API via vpsdash-hoststatus; read-only)
 let taKey = '', taPolicy = null;
 const taOpen = new Set();
 function taDetails(id, summary, fill) {
@@ -2099,8 +2105,8 @@ async function taLoadPolicy(hash) {
   if (taPolicy?.current?.hash === hash) return taPolicy;
   const r = await fetch('api/tspolicy', {cache: 'no-store'}); if (!r.ok) throw new Error('HTTP ' + r.status);
   return taPolicy = await r.json(); }
-function renderTsAdmin() {
-  const box = $('#tsadmin'); if (!box) return; const hs = HS();
+function renderPolicy() {
+  const box = $('#tnPolicy'); if (!box) return; const hs = HS();
   if (!hs) { emptyBox(box, 'Waiting for host status…'); return; }
   const a = hs.tsAdmin || {};
   const key = JSON.stringify([a.checkedAt, a.error, a.ok, Math.floor(Date.now() / 600e3)]); if (key === taKey && box.childNodes.length) return; taKey = key;
@@ -2110,43 +2116,13 @@ function renderTsAdmin() {
       h('div', {class: 'muted', style: 'font-size:12px;margin-top:6px', text: 'Admin console → Settings → OAuth clients → Generate, scopes Devices: Core (read) and Policy File (read). Put TS_OAUTH_CLIENT_ID and TS_OAUTH_CLIENT_SECRET in /etc/vpsdash-tsapi/env (root, 0600); the next minute picks it up.'}));
     return; }
   if (!a.ok) krow(box, 'Last check', `failed: ${a.error}` + (a.checkedAt ? ` · showing data from ${ago(a.checkedAt)}` : ''), 'bad');
-  const ds = a.devices || [], now = Date.now();
-  if (ds.length) {
-    const conn = ds.filter(d => d.connected).length, upd = ds.filter(d => d.updateAvailable).length, pend = ds.filter(d => !d.authorized).length;
-    const keyOn = ds.filter(d => d.expires);
-    setText('#taSub', `${ds.length} devices · ${conn} connected to Tailscale` + (upd ? ` · ${upd} with a client update` : '') + (pend ? ` · ${pend} waiting for approval` : '') +
-      ` · key expiry ${keyOn.length ? `on for ${keyOn.length}` : 'off on every device'}` + (a.ok ? ` · checked ${ago(a.checkedAt)}` : '') + '. Read-only.');
-    const recent = new Map((a.events || []).filter(e => e.kind === 'joined' && now / 1000 - e.t < 7 * 86400).map(e => [e.id, e.t]));
-    const t = h('table'); t.append(h('thead', null, h('tr', null, ...['Device', 'Owner', 'OS · client', 'Last seen', 'Node key', 'Notes'].map(x => h('th', {text: x})))));
-    const tb = h('tbody');
-    ds.forEach(d => {
-      const notes = h('td');
-      const tag = (txt, cls, tip) => { const s = h('span', {class: cls ? 'status ' + cls : 'tag', text: txt}); if (tip) s.title = tip; notes.append(s, ' '); };
-      if (!d.authorized) tag('needs approval', 'bad', 'Approve or remove it in the admin console');
-      if (recent.has(d.id)) tag('new · ' + ago(recent.get(d.id)), 'warn', 'Joined the tailnet in the last 7 days');
-      if (d.external) tag('shared in', null, 'A device shared into this tailnet from another one');
-      if (d.exitNode) tag('exit node');
-      if (d.routes.length) tag('routes ' + d.routes.join(', '));
-      if (d.routesPending.length) tag('routes waiting: ' + d.routesPending.join(', '), 'warn', 'Advertised but not approved in the admin console');
-      if (d.blocksIncoming) tag('shields up', null, 'Blocks incoming connections');
-      const kd = d.expires ? (Date.parse(d.expires) - now) / 86400e3 : null;
-      const keyCell = h('td', {text: d.expires ? keyText({keyExpiry: d.expires}) : 'expiry disabled'});
-      if (kd != null && kd < 14) keyCell.className = 'warn-text';
-      const ver = h('td', null, d.os || '—', h('div', {class: 'muted mono', style: 'font-size:11px', text: (d.version || '') + (d.updateAvailable ? ' · update available' : '')}));
-      if (d.updateAvailable) ver.lastChild.style.color = 'var(--warning)';
-      tb.append(h('tr', null,
-        h('td', null, h('span', {class: 'status ' + (d.connected ? 'good' : 'off'), text: d.name}), h('div', {class: 'muted mono', style: 'font-size:11px', text: d.ip || ''})),
-        h('td', {text: d.user || d.tags.join(' ') || '—'}), ver,
-        h('td', {text: d.connected ? 'now' : d.lastSeen ? ago(d.lastSeen) : '—', title: d.created ? 'added ' + whenShort(d.created) : ''}),
-        keyCell, notes)); });
-    t.append(tb); box.append(h('div', {class: 'scroll'}, t));
-  }
+  const now = Date.now();
   const p = a.policy || {};
   if (!p.ok) { krow(box, 'Policy file', p.error || 'not fetched yet', p.error ? 'bad' : null); return; }
   const vs = p.versions || [], changes = vs.filter(v => !v.first);
   krow(box, 'Policy file', `${p.lines} lines · ` + (changes.length ? `last changed ${whenShort(p.changedAt * 1000)} (${ago(p.changedAt)})` : `unchanged since this card started watching it ${ago(vs[vs.length - 1]?.t)}`) + ` · ${p.hash}`,
     changes.length && now / 1000 - p.changedAt < 86400 ? 'warn' : null);
-  box.append(taDetails('policy', 'Current policy file', d => {
+  box.append(taDetails('policy', 'View file', d => {
     const pre = h('pre', {class: 'ta-pre', text: 'Loading…'}); d.append(pre);
     taLoadPolicy(p.hash).then(j => { pre.textContent = j.current?.text || ''; }).catch(e => { pre.textContent = 'Could not load: ' + e.message; }); }));
   if (changes.length) box.append(taDetails('changes', `Changes (${changes.length} seen, newest first)`, d => {
@@ -2310,11 +2286,11 @@ const DEFAULT_LAYOUT = {
   tabs: {
     status: ['monitors', 'nowplaying', 'backup', 'bandwidth', 'timeline'],
     security: ['geomap', 'prot', 'ssh', 'banlist', 'exposure', 'netaudit', 'pqcheck', 'banscen'],
-    traffic: ['requests', 'scanner', 'errors', 'topology', 'tailnet', 'peers', 'tsadmin'],
+    traffic: ['requests', 'scanner', 'errors', 'topology', 'tailnet'],
     system: ['cpu', 'mem', 'disk', 'services', 'memctr', 'maint', 'dockwatch', 'dockerdisk'],
   }};
-const SPAN = {tsadmin: 12, dockerdisk: 6, timeline: 12, geomap: 12, exposure: 6, netaudit: 6, pqcheck: 6, monitors: 4, nowplaying: 4, backup: 4, bandwidth: 12, prot: 4, ssh: 4, banlist: 4, banscen: 12,
-  requests: 8, scanner: 4, errors: 5, topology: 7, tailnet: 12, peers: 12, cpu: 4, mem: 4, disk: 4, services: 8, memctr: 4, maint: 6, dockwatch: 6};
+const SPAN = {dockerdisk: 6, timeline: 12, geomap: 12, exposure: 6, netaudit: 6, pqcheck: 6, monitors: 4, nowplaying: 4, backup: 4, bandwidth: 12, prot: 4, ssh: 4, banlist: 4, banscen: 12,
+  requests: 8, scanner: 4, errors: 5, topology: 7, tailnet: 12, cpu: 4, mem: 4, disk: 4, services: 8, memctr: 4, maint: 6, dockwatch: 6};
 const CARDS = {}; document.querySelectorAll('#root .card[data-card]').forEach(c => { CARDS[c.dataset.card] = c; });
 const isKpi = id => id.startsWith('t-');
 const kpiGrid = h('div', {class: 'grid kpis', id: 'kpis'});
@@ -2424,8 +2400,8 @@ function updateBadges() {
 }
 
 // ---------- Polling ----------
-function renderLive() { renderTiles(); renderHistory(); renderMem(); renderMonitors(); renderServices(); renderDetail(); renderTraffic(); renderCrowdsec(); renderPeers(); renderTailnet(); renderBackup();
-  renderMaint(); renderProt(); renderExposure(); renderPqcheck(); renderNetaudit(); renderSsh(); renderGeo(); renderErrors(); renderDockwatch(); renderDockerDisk(); renderTsAdmin(); renderBandwidth(); renderNowPlaying(); renderTopology();
+function renderLive() { renderTiles(); renderHistory(); renderMem(); renderMonitors(); renderServices(); renderDetail(); renderTraffic(); renderCrowdsec(); renderTailnet(); renderBackup();
+  renderMaint(); renderProt(); renderExposure(); renderPqcheck(); renderNetaudit(); renderSsh(); renderGeo(); renderErrors(); renderDockwatch(); renderDockerDisk(); renderPolicy(); renderBandwidth(); renderNowPlaying(); renderTopology();
   if (typeof updateBadges === 'function') updateBadges(); }
 const renderAll = renderLive;
 function setSrc(sel, part, label) {
