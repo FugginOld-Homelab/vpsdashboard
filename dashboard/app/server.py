@@ -473,7 +473,8 @@ def fetch_host():
            "protection": clean(st.get("protection")), "ssh": clean(st.get("ssh")), "dockwatch": clean(st.get("dockwatch")),
            "exposure": clean(st.get("exposure")), "tailnet": clean(st.get("tailnet")), "pqcheck": clean(st.get("pqcheck")),
            "containers": clean(st.get("containers")), "dockerDisk": clean(st.get("dockerDisk")),
-           "repoSync": clean(st.get("repoSync")), "tsServe": clean(st.get("tsServe"))}
+           "repoSync": clean(st.get("repoSync")), "tsServe": clean(st.get("tsServe")),
+           "tsAdmin": clean(st.get("tsAdmin"))}   # Tailscale admin API (collect_tsadmin), read-only
     # Tailnet grant audit, written every 6 h by the root timer vpsdash-netaudit
     try:
         with open(os.path.join(os.path.dirname(HOST_STATUS), "netaudit.json")) as f:
