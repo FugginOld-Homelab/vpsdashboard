@@ -2,10 +2,38 @@
 # Dead-man's switch: tell an outside monitor (healthchecks.io or compatible) that this VPS is alive.
 # If the pings stop (VPS down, network down, Docker or the dashboard broken), the outside service alerts you;
 # vpsdash-alerts can't, because it runs here. HC_URL comes from /etc/vpsdash-heartbeat/env.
-# Sends /fail when the dashboard API doesn't answer, so a broken dashboard/alert pipeline is reported too.
+# Sends /fail when the dashboard API doesn't answer, so a broken dashboard/alert pipeline is reported too,
+# and when a small test file can't be written to disk and read back (a VPS can keep answering
+# for hours while its disk writes are being lost).
 [ -n "$HC_URL" ] || { echo "HC_URL not set in /etc/vpsdash-heartbeat/env"; exit 0; }
-if curl -fsS -m 20 -o /dev/null http://127.0.0.1:${DASHBOARD_PORT:-8095}/ 2>/dev/null; then
+
+# STATE_DIRECTORY (disk) and RUNTIME_DIRECTORY (tmpfs) are set by the systemd unit.
+disk_test() {
+  f="$STATE_DIRECTORY/disk-test"
+  want="$(date +%s) $$"
+  # conv=fsync waits for the disk; iflag=direct reads from the disk, not from the page cache.
+  printf '%-4095s\n' "$want" | dd of="$f" bs=4096 iflag=fullblock conv=fsync 2>/dev/null || { echo "write failed"; return; }
+  got=$(dd if="$f" bs=4096 count=1 iflag=direct 2>/dev/null) || { echo "read failed"; return; }
+  [ "${got%"${got##*[! ]}"}" = "$want" ] && echo ok || echo "read back different data"
+}
+
+# In the background with a deadline: a process stuck on a hung disk can't be killed, so never wait for it.
+disk="no answer from the disk within 15 s"
+res="$RUNTIME_DIRECTORY/disk-result"
+rm -f "$res"
+( r=$(disk_test); echo "$r" > "$res.tmp" && mv "$res.tmp" "$res" ) >/dev/null 2>&1 &
+i=0
+while [ $i -lt 75 ]; do
+  [ -f "$res" ] && { disk=$(cat "$res"); break; }
+  sleep 0.2; i=$((i + 1))
+done
+
+msg=""
+curl -fsS -m 20 -o /dev/null http://127.0.0.1:${DASHBOARD_PORT:-8095}/ 2>/dev/null || msg="VPS Dashboard (127.0.0.1:${DASHBOARD_PORT:-8095}) is not answering. "
+[ "$disk" = ok ] || msg="${msg}Disk write test failed: $disk"
+if [ -z "$msg" ]; then
   curl -fsS -m 10 --retry 3 -o /dev/null "$HC_URL"
 else
-  curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "VPS Dashboard (127.0.0.1:${DASHBOARD_PORT:-8095}) is not answering" "$HC_URL/fail"
+  echo "$msg"
+  curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "$msg" "$HC_URL/fail"
 fi

@@ -6,6 +6,9 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 DynamicUser=yes
+# Disk write test: the test file is on disk (State), the result on tmpfs (Runtime).
+StateDirectory=vpsdash-heartbeat
+RuntimeDirectory=vpsdash-heartbeat
 EnvironmentFile=/etc/vpsdash-heartbeat/env
 ExecStart=/usr/local/sbin/vpsdash-heartbeat
 TimeoutStartSec=90

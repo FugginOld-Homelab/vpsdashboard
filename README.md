@@ -172,6 +172,9 @@ ntfy.sh, ...). It sends `/fail` instead when the dashboard doesn't answer. Creat
 2 min and grace 5 min, put its ping URL in `/etc/vpsdash-heartbeat/env` as `HC_URL`, then
 `systemctl start vpsdash-heartbeat` and watch the check turn green.
 
+Each run also writes a 4 KB test file to disk and reads it back. If that fails, returns different data or takes
+over 15 s, the check gets a failure ping with the reason, because a VPS can keep answering while its disk is broken.
+
 ### Container health
 
 The collector inspects every container each minute. The services table shows each one's state,
