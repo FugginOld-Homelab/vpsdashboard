@@ -896,13 +896,17 @@ def fetch_internet():
         return {"ok": False, "error": f"NPM logs unreadable: {type(e).__name__}"}
 
     sessions = [x for src in (plex.get(), jellyfin.get()) if src.get("ok") for x in src.get("sessions") or []]
+    # A session the server calls local streams directly, even if the same app also polls the public address (Plex Web does).
+    # Exception: one that reports this VPS as its address is proxied through here.
+    me = ((tailscale.get().get("self") or {}).get("ip")) or None
+    sessions = [x for x in sessions if not x.get("local") or (me and x.get("addr") == me)]
     # 1) exact match on the client identifier seen in a request URL
     for c in clients.values():
         c["sessions"] = [x for x in sessions if x.get("cid") and x["cid"] in c["cids"]]
     # 2) fallback: an unmatched session seen through the proxy, and exactly one public client active on that site in the last 2 min
     taken = {id(x) for c in clients.values() for x in c["sessions"]}
     for x in sessions:
-        if id(x) in taken or x.get("local"):
+        if id(x) in taken:
             continue
         dom = "plex." if x["server"] == "Plex" else "jellyfin."
         cand = [c for c in clients.values() if any(d.startswith(dom) and now - s_["last"] <= 120 for d, s_ in c["sites"].items())]
